@@ -23,6 +23,8 @@
 
 #include <cassert>
 
+#include <rex/logging.h>
+
 namespace rex::thread {
 
 thread_local Fiber* Fiber::tls_current_ = nullptr;
@@ -64,16 +66,24 @@ Fiber* Fiber::Create(size_t stack_size, void (*entry)(void*), void* arg) {
 
 void Fiber::SwitchTo(Fiber* target) {
   Fiber* from = tls_current_;
+  // ncaa14-nx (2026-12-07; rexglue-sdk 3dcc18b, NCAAFootball14Recomp's "fiber current-pointer clearing"): a thread with
+  // no fiber context (after ConvertFiberToThread or a self DeleteFiber) has nowhere to save its state: refuse the
+  // switch instead of faulting in swapcontext.
+  if (!from) {
+    REXLOG_ERROR(
+        "Fiber::SwitchTo with no current fiber - refusing the switch. The calling thread has no "
+        "fiber context, probably after ConvertFiberToThread or a self DeleteFiber.");
+    return;
+  }
   tls_current_ = target;
   swapcontext(&from->context_, &target->context_);
 }
 
 void Fiber::Destroy() {
-  // Thread fibers are destroyed from the owning thread itself.
-  if (is_thread_fiber_) {
+  // ncaa14-nx (3dcc18b): Destroy() may be called from a thread that does not own the fiber, so the thread-local
+  // current-fiber pointer is cleared only when it points here (it cleared another thread's view of a thread fiber).
+  if (tls_current_ == this) {
     tls_current_ = nullptr;
-  } else {
-    assert(this != tls_current_ && "Destroy called on the currently running fiber");
   }
   // No POSIX equivalent of ConvertFiberToThread; stack_ is freed by the vector destructor.
   delete this;

@@ -13,6 +13,8 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <atomic>
+#include <filesystem>     // ncaa14-nx: StfsCreateDevice
+#include <system_error>
 #include <chrono>
 #include <condition_variable>  // pgr3-nx (2026-12-02): the async reads
 #include <deque>
@@ -27,6 +29,8 @@
 #include <rex/filesystem/guest_path_rules.h>  // port 566
 #include <rex/kernel/xboxkrnl/io_hooks.h>
 #include <rex/kernel/xboxkrnl/private.h>
+#include <rex/runtime.h>  // ncaa14-nx: StfsCreateDevice (user_data_root)
+#include <fmt/format.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
 #include <rex/hook.h>
@@ -1422,8 +1426,44 @@ u32 IoSynchronousDeviceIoControlRequest_entry(u32 ioctl, mapped_void device_obje
 }
 
 u32 StfsCreateDevice_entry(mapped_void device_object, u32 flags, mapped_u32 out_device) {
-  REXKRNL_WARN("StfsCreateDevice - stub");
-  // if (out_device) *out_device = 0;
+  // ncaa14-nx (2026-12-07; rexglue-sdk 3dcc18b, NCAAFootball14Recomp): mounts the console's utility ("cache")
+  // partition. It is scratch space, not a content package, so it is backed by a host folder in the user data root.
+  static int utility_device_index = 0;
+
+  auto* kernel_state = REX_KERNEL_STATE();
+  if (!kernel_state || !kernel_state->emulator()) {
+    REXKRNL_ERROR("StfsCreateDevice: no kernel state");
+    return X_STATUS_UNSUCCESSFUL;
+  }
+
+  const int index = utility_device_index++;
+  const std::string mount_path = fmt::format("\\Device\\cache{}", index);
+
+  auto root = kernel_state->emulator()->user_data_root();
+  if (root.empty()) {
+    REXKRNL_WARN("StfsCreateDevice: no user data root, cache partition unavailable");
+    return X_STATUS_UNSUCCESSFUL;
+  }
+  auto host_path = root / "cache" / fmt::format("cache{}", index);
+
+  std::error_code ec;
+  std::filesystem::create_directories(host_path, ec);
+  if (ec) {
+    REXKRNL_ERROR("StfsCreateDevice: cannot create {}: {}", host_path.string(), ec.message());
+    return X_STATUS_UNSUCCESSFUL;
+  }
+
+  auto* fs = kernel_state->file_system();
+  auto device = std::make_unique<rex::filesystem::HostPathDevice>(mount_path, host_path,
+                                                                  /*read_only=*/false,
+                                                                  /*allow_share_delete=*/true);
+  if (!device->Initialize() || !fs->RegisterDevice(std::move(device))) {
+    REXKRNL_ERROR("StfsCreateDevice: failed to register {}", mount_path);
+    return X_STATUS_UNSUCCESSFUL;
+  }
+
+  REXKRNL_INFO("StfsCreateDevice: mounted {} -> {} (flags={:08X})", mount_path, host_path.string(),
+               uint32_t(flags));
   return X_STATUS_SUCCESS;
 }
 

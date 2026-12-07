@@ -5,7 +5,7 @@
 #   powershell -File tools/ryujinx_stall_dumps.ps1 -At "45,90,150"   (seconds from this script's start)
 # In Ryujinx the trigger is sdmc:/switch/stall_dump (the NRO's rexglue log folder is not set there: banjo_profiler.log's
 # second line names the trigger); on the console it would be <NRO folder>/logs/rex/stall_dump.
-param([string]$At = "45,90,150", [string]$Switch = "D:\New folder\ryu-data\renut-ultimate\sdcard\switch")
+param([string]$At = "45,90,150", [string]$Switch = "D:\ncaa14\ryu-data\ncaa14\sdcard\switch")
 $start = Get-Date
 foreach ($s in ($At.Split(",") | ForEach-Object { [int]$_ } | Sort-Object)) {
     $wait = $s - ((Get-Date) - $start).TotalSeconds

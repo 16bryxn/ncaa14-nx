@@ -968,6 +968,9 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer, size_t byte_of
   window_bytes_ = 0;
 
   if (file_handle_->Write(byte_offset, buffer.data(), buffer.size(), out_bytes_written)) {
+    // ncaa14-nx (2026-12-07; rexglue-sdk 3dcc18b, "host file sizes"): directory enumeration reports the entry's cached
+    // size, so a write that grows the file updates it at once (NCAA's saves are read back by size).
+    entry_->update();
     return X_STATUS_SUCCESS;
   } else {
     return X_STATUS_END_OF_FILE;
