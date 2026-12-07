@@ -1258,7 +1258,7 @@ const char *AbName(int target) {
   case 67: return "whole clears of a target holding that clear already not sent (banjo_renut_clear_repeat, from sa2-nx)";
   case 68: return "no pipeline read for the provisional check while none is provisional (banjo_deko3d_provisional_count)";
   // katamari-nx (2026-10-30): Beautiful Katamari's CPU items (cpu/hot/banjo_hand_natives.h, cpu/banjo_hot_guest.h).
-  case 69: return "Katamari's hand-written matrix natives (katamari_hand_matrix_*; off half: the generated copies)";
+  case 69: return "katamari-nx's hand-written natives (none in this port: a control target)";
   case 83: return "tessellated draws' patch kind and vertex fetch types as constants (banjo_gpu_fetch_spec; 69 in vivapinata-nx and banjo-nx)";
   case 70: return "the localized copies of the hot functions (localized.txt; off half: the generated originals)";
   // bangaio-nx (2026-10-29): the missile storm round.

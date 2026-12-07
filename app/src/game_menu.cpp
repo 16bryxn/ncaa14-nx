@@ -493,13 +493,9 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   }
   add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
-  // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
-  // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
-#if defined(KATAMARI_BUILTIN_CONFIG)
-  constexpr int kMsaaDefault = 2;
-#else
+  // katamari-nx (2026-11-24) made 4x Katamari's default here; ncaa14-nx (2026-12-07): MSAA off, the base's default
+  // (port 118; the session prompt: MSAA off for this game).
   constexpr int kMsaaDefault = 0;
-#endif
   add(T_MSAA, "msaa_level", false, {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, kMsaaDefault,
       Tr(H_MSAA));
   // Port 540 (pgr3-nx): MSAA and SMAA per console mode, when the per-mode keys rule (else the rows above stay as they

@@ -19,7 +19,7 @@ set "DEVKITPRO=C:/devkitPro"
 set "ROOT=%~dp0.."
 if "%NVK_SDK%"=="" set "NVK_SDK=C:/devkitPro/mesa-switch-main-nfsmw-source/mesa-switch-main/mesa-unified-install/opt/devkitpro/portlibs/switch"
 if "%BUILD_DIR%"=="" set "BUILD_DIR=%ROOT%\app\out\switch"
-if "%JOBS%"=="" set "JOBS=10"
+if "%JOBS%"=="" set "JOBS=4"
 if not exist "%BUILD_DIR%\CMakeCache.txt" (
   cmake -S "%ROOT%\app" -B "%BUILD_DIR%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
     "-DCMAKE_TOOLCHAIN_FILE=%ROOT%\tools\switch\cmake\switch-devkitA64.cmake" ^

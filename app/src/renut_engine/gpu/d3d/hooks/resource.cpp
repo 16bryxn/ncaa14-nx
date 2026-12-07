@@ -162,7 +162,10 @@ void FreeHeader(u32 va) {
 // PORTS (pgr4-nx's note with ports 575-578): kGameNoLargePagesVa and kHiZOwnerVa below are Beautiful Katamari's data
 // addresses. Move them with the game's hooks (pgr4-nx: 0x82C8A81C and 0x82C8B0C4, from its XPhysicalAlloc and its
 // CreateSurface / D3DResource_Destroy); left as they are, the renderer reads and writes words of another game's memory.
-constexpr u32 kGameNoLargePagesVa = 0x8315DFE0;  // XPhysicalAlloc drops MEM_LARGE_PAGES while set (katamari-nx: 0x82DA3778->0x8315DFE0)
+// ncaa14-nx (2026-12-07): NCAA Football 14's XPhysicalAlloc is sub_83081BA0 (`lis r11,0x83EE; lwz r11,2736(r11);
+// cmpwi cr6,r11,0; beq; rlwinm r5,r5,0,3,1` drops 0x20000000 from the protection, then `bl 0x83DB0F00`, the
+// MmAllocatePhysicalMemoryEx import); its XPhysicalFree is sub_83081C28 (`b 0x83DB0F10`, MmFreePhysicalMemory).
+constexpr u32 kGameNoLargePagesVa = 0x83EE0AB0;  // XPhysicalAlloc drops MEM_LARGE_PAGES while set (katamari-nx: 0x8315DFE0; ncaa14-nx: 0x83EE0AB0)
 
 u32 AllocPhysical(u32 size, u32 attributes) {
   static constexpr u32 kAlignment[16] = {4,    4,    4,     8,     16,    32,     64,     128,
@@ -203,6 +206,8 @@ u32 FormatBitsPerPixel(u32 format) {
 }
 
 // The word at 0x82E108A0: set while a depth surface owns the HiZ memory.
+// ncaa14-nx (2026-12-07): still katamari-nx's word: NCAA Football 14's comes from its CreateSurface / D3DResource_Destroy
+// with the D3D hook remap (docs/ncaa14-notes.md, "Renderer"); only Renut's hooks read it, unregistered until then.
 constexpr u32 kHiZOwnerVa = 0x8315E830;  // katamari-nx: 0x82E108A0->0x8315E830
 
 u32 LoadU32(u32 va) {
