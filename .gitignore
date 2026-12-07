@@ -54,6 +54,6 @@ pgo-inplace/*
 ryu-data/
 **/ryu-data/
 *.xexp
-game/
-update/
-dlc/
+/game/
+/update/
+/dlc/
