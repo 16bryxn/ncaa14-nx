@@ -43,6 +43,8 @@ through `$env:SystemRoot\System32\cmd.exe`.
 | When | D:\ncaa14 total |
 |---|---|
 | 2026-12-07 06:40, start | 16.7 GB of 200 GB |
+| 2026-12-07 15:40, before the real codegen | 18.1 GB |
+| 2026-12-07 16:50, before the first PC build (Renut off) | 18.7 GB |
 
 ## Progress log
 
@@ -100,3 +102,106 @@ Both are read only by Renut's hooks, which are not registered for the first boot
 - Game files: BGFA (EA BIG) archives `qkl_*.AST` (6 files, 6,139 MB), SBKS speech sample banks
   (`data/xenon/speech/{TV,PA,PCHAT}/samplebanks_dat.sbs`, 986 MB), PIRS packages in `$SystemUpdate` (3, 13 MB),
   an XMNP manifest, default.xex.
+
+### The real codegen (2026-12-07 15:45)
+
+- `tools/codegen.ps1` in app/: exit 0, 51 s, 833 files (the same two notes as the scratch run). `post_codegen.py` in
+  full: exit 0, about 45 min, 847 generated files, no error. Then `built_ptr_scan.py`: 0 candidates (138,263
+  functions registered); `hook_bypass_check.py`: 364 hooked addresses, 0 bypassed; `direct_calls.py --check`: 0
+  still convertible.
+- `hook_collisions.py --only-starts`: 17 hooks at a function start of this game: the 5 of ncaa14_keys.cpp (meant) and
+  12 of Renut's (BANJO_RENUT_HOOK / _UNHOOKED_ at Katamari addresses: registered nothing until the remap; with
+  `BANJO_RENUT_RENDERER` OFF not compiled at all). `me/me_ring_wait.cpp`'s N&B hook is under
+  `KATAMARI_BANJO_ADDRESS_HOOKS` (0).
+
+### Calling-convention censuses (step 2, 2026-12-07)
+
+- `cc_entry_census.py`: 617 functions read a vector register on entry (v64-v127 in ctx by design; v1 the argument).
+  Pointer-reached functions reading v0 / v32-v63 on entry: ONE, sub_82482098 (v61, v62, v63). Read by hand: with
+  `r4 >= *(r3+280)` it takes `bge 0x82482100` past its `lvx128 v61,r0,r8` and stores v61 into the object
+  (`stvx128 v61,r10,r9`); on the Xbox 360 that path stores whatever the caller left in the volatile v61 as well
+  (the out-of-range index path), and v62's lanes are all rewritten by four `vrlimi128` before use. Value-independent:
+  the default (SASRT_REG_LIVENESS_EXIT_ABI on) stays.
+- `cc_exit_census.py`: 66 of 104,881 indirect call sites. Located with a scratch copy of the census
+  (`out/renut_map/tools/cc_exit_where.py`): 57 are reads by `nand`, `vslo128` and `vrfip128`, which the census's
+  defuse does not know (it answers "every register"); with their real operands none reads an EXIT_DEAD register. The
+  other 9 are the debug trap `twi 31,r0,22` (Katamari's 6 were the same). All value-independent: no generator change.
+  (reg_liveness itself takes an unknown form as reading everything, the safe direction.)
+
+## Renut's renderer at NCAA's addresses (2026-12-07, prepared during the first PC build)
+
+Read-only tools in `out/renut_map/tools/` (git-ignored, the listing is the game's): `nc.py` (callers / callees /
+summary over the codegen listing), `peek.py`, `grepfn.py`, `devfields.py`, `disphist.py` (device displacements by
+offset: op kinds and functions), `getter_offsets.py`. The D3D library is 0x82440000-0x824B3000 (XDK 2.0.21250, LTCG:
+many calls inlined; the draws are LTCG clones over one inlined dirty-state flush).
+
+Hooks: `tools/renut_hook_map_ncaa14.txt` (82 hand entries, Katamari sub -> NCAA sub, each from NCAA's code: callers,
+shape, the device fields it touches) and `tools/renut_state_map_ncaa14.txt` (222 render / sampler state setters, from
+InitializeApiState's two tables at 0x83E46C20 / 0x83E470E0). `tools/renut_hook_remap_ncaa14.py` rewrites the
+BANJO_RENUT_* lines (dry run: 78 hand, 222 state, 68 left unhooked: Katamari-only addresses, the functions LTCG
+inlined in NCAA (Present in sub_8244BD98, BeginRingBig / BeginRingManual, CBlocker_Check), pure layout helpers
+(LevelLayout, FindTextureSize, GetMaxMipLevels, ...: the native code computes the same), the getters and the
+Katamari widescreen / photo hooks). Widescreen.cpp's and photo_capture.cpp's data addresses are Katamari's but only
+their (now unhooked) hooks read them.
+
+Device layout: `out/renut_map/ncaa_device_offsets.txt` (Katamari -> NCAA, with the instruction each value was read
+from). NCAA's public part is N&B's (0x2B00, MaxAnisotropy 0x2A70 / ZFilter 0x2A8A as d3d.h's struct already has
+them); the private part moves by region: 0x2A80-0x2ABF +0x80, the private render state field by field (declaration
+0x2FD0, StreamDeclStrides 0x2FE8 from SetStreamSource's `lbz 12264(r11)`, BlendState 0x2FF8 ... HighPrecisionBlend
+0x3078), 0x2F93-0x33A3 +0x180 (own declaration 0x3118, tiling and clear values: BeginTiling 824B1FB0 stores TileCount
+13124, Flags 13564, the clear colour / Z / stencil 13568 / 13584 / 13588), 0x3474 +0x1A0, 0x34A4-0x3A87 +0x1AC
+(Swap's `addi r10,r31,14044`, the gamma ramp `addi 15408` in SetGammaRamp), 0x4098-0x4143 +0x1B0, 0x5404-0x543F
++0x1B4, then the tail (0x5CF0, 0x5F2C / 0x5F30 / 0x5F48); the device 0x6080 bytes. The snapshot ends at 0x3320 (32
+bytes in its last chunk: TakeLastChunk's case). `tools/renut_device_remap_ncaa14.py` makes the 172 line edits
+(dry run clean); kStateTagChunks keeps 17 chunks (0x2780+0x300, 0x2FA0+0xE8); queued.cpp's private unread range is
+SA2's 10880-12224 (SA2's declaration is NCAA's 12240).
+
+Risks to check in the first Renut boot: CreateDevice's flag bits (NCAA's type-2 path sets 0x20 in Flags1 at 11069
+like Katamari's; the native CreateDevice follows Katamari's), CubeTexture_LockRect's face (r4) which the `_unused`
+lock forms ignore, the second Surface_UnlockRect copy 824A1018 (not hooked), and the draw clones the hand map does not
+name (824A2038, 824A6108, 824A6CF8, 82471718, 82472200: the clear quad), which run the original code.
+
+Found after the dry runs (2026-12-07 17:30-17:50), applied with the remap:
+- NCAA records and replays command buffers (Katamari never did: its three hooks were unhooked). BeginCommandBuffer
+  824A5B98 (the game's sub_836BC1C8), EndCommandBuffer 824A6108 (sub_836B3220), RunCommandBuffer 82471718 (the engine's
+  sub_824679E8: RunCommandBuffer(obj->device, buffer, 0); a type-10 buffer goes on to 824A6CF8). Begin is the form
+  before title update 3: seven arguments (dev, buffer, flags, inherit tags, persist tags r7, rects r8, count r9), the
+  persist tags (when given) copied to the buffer's +0x40 instead of the inherit copy: a wrapper,
+  `D3DDevice_BeginCommandBuffer_persist_hook`. SetCommandBufferPredication is not in the image.
+- BeginIndexedVertices is 824A2038 (sets the stream 0 stride from r9 / 4 at +12904, INDEX32 from r8 bit 2, the
+  VerticesRingEnd 13844..13856 stores): the base's raw `sub_BeginIndexedVertices` handler binds there. Its caller
+  8248B5E0 is reached by pointer.
+- InsertCallback has no function of its own (the ring helper 82443898's callers are all hooked or replaced), nor
+  CBlocker_Check. The draw-flush clones are all covered: 82472200 is ClearF's (hooked) quad.
+- CreateDevice's no-hardware path (type 2) sets Flags1 0x20 (writes nowhere) where the native code sets 0x02 (immediate
+  fences); NCAA's one CreateDevice caller makes the title device, so the difference matters only to a recording device.
+- Input: XamInputGetState's one wrapper 83080088 <- 836527C8 <- 83653488 <- 826D7800 (by pointer) / 82A36130. Which
+  thread reads it against the one that swaps is for the first Renut run (banjo_late_input delays the first read after
+  each Swap on whatever thread it is).
+
+## Shader containers (step 3's census, 2026-12-07)
+
+`tools/ncaa14_shader_scan.py`: the image has none; the archives (BGFA1.05) keep their entries as whole zlib streams
+(EA's zlib 1.2.5.f-ea), often a BGFA archive again: every zlib stream inflated and scanned, to 4 levels, unaligned.
+qkl_boot.AST holds them (264 vertex + 389 pixel containers, 587 distinct); qkl_misc.AST 15 more copies; qkl_fe2ig
+(3.4 GB, 10 GiB inflated) and qkl_interface none. zlib streams cover 66-99 % of each archive; the rest is scanned as it
+is (raw entries; another compression, the image names "lzx" and "chunkref", would be missed: the runs' shader_capture
+folders, added with renut_shader_dump.py --dumps, catch what is). Written to out/renut_shader_dump (git-ignored: game
+data), which the PC Renut build compiles.
+
+### The remap applied (2026-12-07 17:55)
+
+- `renut_hook_remap_ncaa14.py`: 82 hand + 222 state hooks, 65 left unhooked; reruns are no-ops now (a remapped line
+  names its Katamari function in its tag, which a rerun reads back). `renut_device_remap_ncaa14.py`: 172 lines.
+  BeginIndexedVertices bound by hand (draw.cpp, `BANJO_RENUT_HOOK_RAW(sub_824A2038)`), the persist-tags Begin wrapper
+  in device.cpp.
+- glslangValidator (`tools/build_glslang.bat`, now -j 4): the first build stopped at the EDRAM shaders without it.
+- Argument registers (`tools/ncaa14_hook_arg_reads.py`, the base's arg_regs_compare.py needs Katamari's generated tree,
+  which the base does not ship): 11 flagged, all read by hand and fine. SetStreamSource reads r8 and SetTexture r6 past
+  their parameters: LTCG passes the dirty mask the caller computed (`or r11,r11,r8` into m_Pending), which the native
+  setters compute themselves. ClearF, SetPWLGamma, Lock2DSurface pass their other arguments on untouched (the scan
+  stops at the first branch); Lock3DSurface does not read r7 (flags) but its wrapper 824A0C30 passes it; UnlockResource
+  reads r5 after a branch; the float SetViewport reads f1-f6 (`fmr`, which the scan does not decode); Resolve,
+  SubresourceLayout and SetTextureHeader take stack arguments.
+- hook_bypass_check before post_codegen: the new hooks' direct `__imp__` calls (InitializeApiState, the command buffers,
+  tiling, ...), as expected: post_codegen in full again.

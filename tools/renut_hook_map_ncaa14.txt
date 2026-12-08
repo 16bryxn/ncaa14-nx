@@ -1,0 +1,92 @@
+# ncaa14-nx (2026-12-07): Renut's hooks (Beautiful Katamari's addresses, XDK 2.0.5632) placed by hand in NCAA Football 14
+# (XDK 2.0.21250, LTCG), read by tools/renut_hook_remap_ncaa14.py before the state tables. One line per hook: Katamari's
+# function, NCAA's address (or - to leave it unhooked), the evidence; [hook=NAME] binds that handler (the later XDK's
+# forms). Read in the image with tools/ppc_dis.py and the call index of out/renut_map/tools/nc.py (callers, callees).
+sub_824D0598  82496098  Direct3D_CreateDevice: allocates 0x6100 (li r3,24832) with sub_82441AA0, clears 0x6080, reads r4 type, r6 flags, r7 pPP, r8 ppDevice (the full form's registers); device init sub_824A3038; called by the game's sub_826FC2D0
+sub_824E8E90  8244D7F0  D3DDevice_Swap: the only VdSwap caller but sub_824A9088's
+sub_824E9428  -         D3DDevice_Present: inlined in the engine's sub_8244BD98 (Sync 82490960, Resolve 8245F828, SetShaderGPRAllocation 8244B830 (0,0,0), Swap 8244D7F0, fence 8244BE88)
+sub_824E89E8  82443548  D3D_SynchronizeToPresentationInterval: (dev, immediate r4); the inlined Present calls the thunk 82490960 (li r4,0; b 82443548); begins with SetPredication(dev, 0)
+sub_824ED278  824A1DC8  D3D_XenonGpu_Initialize: the register power-on values Renut's XenonGpuInitialize writes (0x28BC=0x20002000, 0x29D4=0xFF000, 0x2A14=0x10, 0x2984/0x2A10=0xE, ...), 26 fetch constants at +1128 stride 24, 18 at +1768 stride 8, std -1 (0xFFFFFFFF) at +0x2FD8 (Katamari 0x2E28); called by the device init sub_824A3038 first
+sub_824E1408  824A27F8  D3D_InitializePresentationParameters: VdQueryVideoMode, the front buffer format compares (0x28280186 ...), CreateTexture 824A0C90, CreateSurface 824A0DB0 twice, SetGammaRamp 82497C80 / SetPWLGamma 82497D68, VdCallGraphicsNotificationRoutines; the device init calls it second
+sub_824E11A0  824A2588  D3D_InitializeApiState: the device init calls it third; ends with SetShaderGPRAllocation(0,0,0) 8244B830
+sub_824E1B50  824A3320  D3D_CDevice_Uninitialize: VdShutdownEngines
+sub_824E05E8  824A19D0  D3DDevice_SetRingBufferParameters: the VdInitializeRingBuffer caller (VdEnableRingBufferRPtrWriteBack, MmGetPhysicalAddress)
+sub_824D4CD8  8244B830  D3DDevice_SetShaderGPRAllocation: (dev, flags r4, VS r5, PS r6), 0/0 -> 64/64, SQ_PROGRAM_CNTL at +11048; the inlined Present and InitializeApiState call it
+sub_824D23F8  824A0DB0  D3DDevice_CreateSurface: (w, h, format, multisample, parameters r7): the 0x30 header, SetSurfaceHeader 824A04B0; InitPP calls it twice
+sub_824D22D8  824A0C90  D3DDevice_CreateTexture: (w r3, h r4, d r5, levels r6, usage r7, format r8, pool r9 unused, type r10): the 0x34 header, SetTextureHeader 824A01B8 (type, w, h, ...), the 0x8C800000 attributes; Katamari's form
+sub_824DE218  82497C80  D3DDevice_SetGammaRamp: InitializePresentationParameters' ramp (r5 = ramp: the Flags form)
+sub_824DE2F8  82497D68  D3DDevice_SetPWLGamma: InitializePresentationParameters' piecewise ramp (r4 = ramp: check the form) [hook=D3DDevice_SetPWLGamma_hook]
+sub_824D92B8  8246AD40  D3DDevice_BeginVertices: (dev, prim r4, count r5, stride r6); DrawVerticesUP 8245E550 calls it, copies count*stride, then restores the ring pointer from +13844 (VerticesRingEnd, Katamari +13428)
+sub_824D9758  8245E550  D3DDevice_DrawVerticesUP: (dev, prim r4, count r5, data r6, stride r7): BeginVertices, memcpy, ring = +13844
+sub_824D9D08  8246A868  D3DDevice_DrawVertices: (dev, prim r4, start r5, count r6); the engine's mesh draw sub_82469370 calls it on its non-indexed path
+sub_824DA0F0  82469D98  D3DDevice_DrawIndexedVertices: (dev, prim r4, base r5 written as VGT_INDX_OFFSET, start r6 scaled by the index size, count r7 compared with 65535); sub_82469370's indexed path
+sub_824D1B18  824A01B8  D3D_SetTextureHeader: CreateTexture's call, type first (check the argument count against the hook)
+sub_824DB698  82498140  D3DDevice_CreateVertexBuffer: (length r3, usage r4): the 0x20 header, common 0x100001 / 0x300001 for usage 4, |0x400000 for usage 0x200, data attributes 0x82800000 | (3 or 2)<<28
+sub_824DB7C0  82498248  D3DDevice_CreateIndexBuffer: (length, usage, format r5): format<<29 | 0x100002
+sub_824DB7B0  82498208  D3DVertexBuffer_Unlock: lwz r11,24(r3); clear the low bits; UnlockResource(buffer, base, 0) 82497E38 (the 6534 table's lead too)
+sub_824DB448  82497E38  D3D_UnlockResource: (resource, base address r4, mip address r5); VertexBuffer_Unlock's tail call
+sub_824D2090  824A0838  D3DTexture_GetSurfaceLevel: (texture, level r4): the layout helper 824573C0 with slice 0, a 0x30 header
+sub_824D2228  824A0B68  D3DVolumeTexture_GetVolumeLevel: (texture, level r4): as GetSurfaceLevel with a 0x20 header (a volume)
+sub_824D6120  82499A50  D3DDevice_CreateVertexShader: (pFunction r3): header 40 + virtual size (+0x340 for the two-binding flag), memcpy 83081FE0, physical 0xB5800000, memcpy, XGRegisterVertexShader 82499A18, Common |= 0x100000
+sub_824D6010  82499C70  D3DDevice_CreatePixelShader: the same shape, XGRegisterPixelShader 82499B78
+sub_824D4838  82499A18  XGRegisterVertexShader: (shader, physical), CreateVertexShader's call
+sub_826375A0  82499B78  XGRegisterPixelShader: (shader, physical), CreatePixelShader's call (unhooked in Katamari: bind it)
+sub_824E0298  82457B70  D3D_CDevice_KickOff: what every inlined ring write calls when the ring is past its limit (139 callers); skips while InKickOff (+13600, Katamari 13216) or the no-hardware flag (+11068 bit 0x80); KickOffSegment 82455C48; returns m_pRing (lwz r3,48(r31))
+sub_824E0110  82455C48  D3D_CDevice_KickOffSegment: KickOff's call (to check: reads +11069 bit 0x20, +15332, +13920)
+sub_824DFC48  82449E58  D3D_CDevice_BlockOnFence: (dev, fence r4, type r5, no_kick r6): completion pointer +11024, tag +11036, kicks (82457B70) when the fence is the current tag and not InKickOff (+13600)
+sub_821FC318  8246F490  D3D_CDevice_AllocateInlineData: (dev, dwords r4, alignment r5): dwords*4, RingBufferDeviceAllocate(dev, 1, &size, alignment) when no command buffer is recorded (+13920, asura 0x3660)
+sub_824DF3F0  8246F630  D3D_RingBufferDeviceAllocate: (dev, flags r4, pSize r5, alignment r6); AllocateInlineData's call
+sub_824D2640  8246B538  D3DDevice_SetTexture: (dev, sampler r4, texture r5): Textures[(s+3230)*4] = +0x3278, fetch +(s+48)*24, MaxMipLevel lbz +0x3044+s, MinMipLevel +0x305E+s, the old texture's fence from +11036 / +11040; InitializeApiState calls it for the 26 samplers with NULL
+sub_824DE868  82440440  D3DDevice_SetRenderTarget: (dev, index r4, surface r5): RenderTargets (index+3204)*4 = +0x3210
+sub_824DEBD0  824795D0  D3DDevice_SetDepthStencilSurface: (dev, surface r4): stw r4,12832 (+0x3220); SetSurfaceInfo when no RT0
+sub_824DE7D0  824403B0  D3D_SetSurfaceInfo: (dev, surface r4): SurfaceInfo +10368, the full scissor 0x82000F20 to +0x32FC, tail-calls SetViewport 82471550 with the full viewport 0x820015D0 (Katamari's kFullViewport 0x820FAEB4)
+sub_824DE730  82471550  D3DDevice_SetViewport: (dev, pViewport r4): x, y, w, h words and min/max z floats to f1-f6, D3D_SetViewport
+sub_824DE4B8  824712F0  D3D_SetViewport: (dev, f1 x, f2 y, f3 w, f4 h, f5 min z, f6 max z): the hook's float form; reads RT0 +12816 / depth +12832
+sub_824DDEE0  824711F8  D3DDevice_SetScissorRect: (dev, rect r4): reads the viewport +0x32E0..0x32EC (to check: clamps to it)
+sub_824D4B48  82467C80  D3DDevice_SetVertexDeclaration: stw r4,12240 (+0x2FD0, asura's), Dirty(2, 0x80000); 5 instructions as Katamari's
+sub_824DE188  82468E48  D3DDevice_SetIndices: (dev, ib r4): +12812 (0x320C), the old buffer's fence
+sub_824DDFE0  82469250  D3DDevice_SetStreamSource: (dev, stream r4, vb r5, offset r6, stride r7): vertex fetch (17-s+222)*8
+sub_824D0488  82496330  D3DDevice_UnsetAll: render targets but the auto back buffer (+15236), depth but the auto depth (+15228), 8246F100, 8246F2D0, SetIndices, SetStreamSource, SetTexture
+sub_824D4930  8246F100  D3DDevice_SetVertexShader: (dev, shader r4): VertexShader +13072 (0x3310), Dirty(2, 0x80000) when non-null, the old shader's fence
+sub_824D4630  8246F2D0  D3DDevice_SetPixelShader: (dev, shader r4): PixelShader +13068 (0x330C)
+sub_824E67C8  824A50E8  D3DDevice_SetScreenExtentQueryMode: (dev, mode r4): rlwimi into +11044 (0x2B24), the register packet
+sub_824D3FE0  82498F88  D3D_CleanupGprAllocationSetup: SetShaderGPRAllocation's tail call; marks the state words dirty (to check)
+sub_824F3370  8247DDD8  D3DDevice_Clear: (dev, count r4, rects r5, flags r6, color r7 ARGB, Z f1 (r8's slot), stencil r9): the color to floats, ClearF per rect; the inlined Present calls it (0, 0, 63, 0, f1, 0)
+sub_824F3248  8247DC98  D3DDevice_ClearF: (dev, flags r4, rect r5, color r6, Z f1 (r7's slot), stencil r8): reads RT0 +12816 / depth +12832, the tiling surfaces +13104..; draws through the clone 82472200
+sub_824F12B8  8246FE30  D3DDevice_Resolve: the internal resolve, the full form (dev, flags, rect, dest texture, dest point, level, slice, clear color r10, ClearZ f1 (slot 9, sp+84), ClearStencil sp+92, pParameters sp+100); the wrapper 8245F828 (12 callers) only copies sp+92 / sp+100, and 824AD7C8 / 824B2328 (twice) call the internal directly: hook the internal RAW (rehatched-nx's lesson), leave the wrapper
+sub_824EFA58  82443728  D3DDevice_SetPredication: (dev, mask r4): Predication +13084 (-1 for 0), PredicationSet +13092, RunPredicationState +13088 = 0, TilePredication +11060 = mask, RunPredication +11064 = 0, the 0xC0006000 packet
+sub_824EFBC8  824B1FB0  D3DDevice_BeginTiling (raw): (dev, flags r4, count r5, rects r6, clear color r7, ClearZ f1 (r8's slot), stencil r9); the game's sub_8368F940 calls it (and SetPredication three times): to check against TileCount +0x3344
+sub_824F0150  824B2328  D3DDevice_EndTiling (raw): (dev, flags r4, rects r5, dest texture r6, clear color r7, ClearZ f1, stencil r9, parameters r10): the internal resolve twice, SetPredication four times; its caller sub_82481588
+sub_824D01C8  824961E8  D3DDevice_AddRef: lwarx +60 +1 (CreateDevice stores 1 at +60)
+sub_824D0368  82496210  D3DDevice_Release: lwarx +60 -1; at 0: +11072 |= 0x10, CDevice_Uninitialize 824A3320, free(device - 4); CreateDevice's failure path
+sub_824D0430  82449F50  D3DDevice_AcquireThreadOwnership: +11016 = GetCurrentThreadId (16 instructions, Katamari's 16)
+sub_824D0470  82490940  D3DDevice_ReleaseThreadOwnership: eieio; +11016 = 0
+sub_824E03D0  82448BD0  D3DDevice_IsFencePending: (fence r3): the global device (0x820008FC for a title thread), KickOff when the fence is the current tag +11036, the completion +11024
+sub_824E6410  82490BE0  D3DDevice_GetDeviceCaps: memcpy(out r4, 0x82003A98, 304) (Katamari's kDeviceCapsVa 0x820FC1F8 -> 0x82003A98); the 2.0.5632 and 6534 tables' lead
+sub_824DB5C8  824932A8  D3DResource_Release: lwarx +4 -1; at 0 a texture level's parent (+24) is released, then Destroy 82493328 (103 callers)
+sub_824DB028  82493328  D3DResource_Destroy: (resource): the global device (VdGlobalDevice slot), a switch on Common & 0xF (the jump table at 0x82381408), BlockOnFence per type; Release's only call (to check: the HiZ owner)
+sub_824DB550  82498050  D3DResource_AddRef: lwarx +4 +1 (GetTexture 824A1030 and Surface_GetContainer 824A0F78 call it)
+sub_824DAF98  82482CE0  D3DResource_GetType: Common & 0xF == 3 by the dimension (+48 >> 9 & 3: 18 cube, ...); the signature tables' lead
+sub_824D2080  824A0720  D3DBaseTexture_GetLevelCount: (+44 >> 6 & 0xF) + 1; the tables' lead
+sub_824DB8B8  82498340  D3DConstantBuffer_Unlock: UnlockResource(buffer, +24, 0); the tables' lead
+sub_824D0700  824A0F60  D3DSurface_UnlockRect: the parent texture (+24), UnlockResource(texture, base +32, mips +48) (4 callers); 824A1018 is the same code (1 caller: Volume_UnlockBox), bind it to the same hook
+sub_824D2620  824A0FF8  D3DVolume_LockBox: (volume, locked box r4, box r5, flags r6): Lock3DSurface(texture +24, level +28 >> 28, ...) 824A0108
+sub_824D1A70  824A0108  D3D_Lock3DSurface: Volume_LockBox's tail call (texture, level r4, locked box r5, box r6, flags r7)
+sub_824D1918  8249FFA8  D3D_LockSurface: the later XDK's form (texture, unused r4, slice r5, level r6, flags r7, outputs r8 r9 r10 sp+84): bind D3D_LockSurface_unused_hook; layout 824573C0(texture, slice, level), BlockSizeOfGpuFormat 82473CE0, LockResource 82449A98(texture, r4, 14, level, base, mips, ...) [hook=D3D_LockSurface_unused_hook]
+sub_824D19E0  824A0078  D3D_Lock2DSurface: (texture, unused r4, slice r5, level r6, locked rect r7, rect r8, flags r9): LockSurface with r3-r6 as passed; bind D3D_Lock2DSurface_unused_hook. Its wrappers (Texture_LockRect 824A0908, 824A0928, 824A0A38, 824A0B28, 824A0C58, Surface_LockRect 824A0F18, 824A0F40) only tail-branch to it [hook=D3D_Lock2DSurface_unused_hook]
+sub_824DB210  82449A98  D3D_LockResource: LockSurface's call (resource, unused r4, type r5, level r6, base r7, mips r8, address r9, size r10, flags sp+84, cache flags sp+92): bind LockResource_unused_hook (to check its registers) [hook=LockResource_unused_hook]
+sub_824D1258  8249FDA8  D3D_Get2DSurfaceDesc: (texture, level r4, desc r5): 8249F9D8 with five outputs, GetType; Texture_GetLevelDesc 824A0830 and two more thunks branch to it
+sub_824D1358  8249FEA8  D3D_Get3DSurfaceDesc: Volume_GetDesc 824A0FB0 and VolumeTexture_GetLevelDesc 824A0B60 call it
+sub_824D25D8  824A0FB0  D3DVolume_GetDesc: (volume, desc r4): Get3DSurfaceDesc(texture +24, level +28 >> 28, desc), desc Type = 16
+sub_824D2160  824A0960  D3DCubeTexture_GetCubeMapSurface: (texture, face r4, level r5): the 0x30 header (824A0A70 is the same shape: the array texture's surface getter, unhooked in Katamari)
+sub_824D25B8  -         D3DSurface_LockRect: 824A0F18 only tail-branches to Lock2DSurface (hooked): leave it
+sub_824D2148  -         D3DLineTexture_LockRect: 824A0C58 only tail-branches to Lock2DSurface: leave it
+sub_824D06E8  -         D3DArrayTexture_UnlockRect: 824A0B48 is UnlockResource's tail-branch shape (hooked): leave it
+sub_824D1458  824573C0  D3D_GetSubresourceLayout: (texture, slice r4, level r5, outputs r6-r10, sp+84, +92, +100): GetSurfaceLevel's and LockSurface's call; the format table 0x82003170
+sub_824D0788  82473CE0  D3D_BlockSizeOfGpuFormat: (format, width out, height out): the format compares (44, 11, 12, 17, 20, 39, 40); the tables' lead
+sub_82640818  824A5B98  D3DDevice_BeginCommandBuffer: the pre-TU3 form (dev, buffer, flags r5, inherit tags r6, persist tags r7, tiling rects r8, tile count r9): stores the buffer at +13920 (CommandBuffer), 8 at +15332, clears +13924..13944, buffer +0x6C flags, +0x08 fence (BlockOnFence 82449E58), +0x18 inherit, +0x40 persist (or the inherit copy), TileCount +13124 from r9; called by the game's sub_836BC1C8 [hook=D3DDevice_BeginCommandBuffer_persist_hook]
+sub_82640DE8  824A6108  D3DDevice_EndCommandBuffer: the other store to +13920 (0); flushes the pending state with the draws' shared flush (8246A718 / 8246C740 / 824789A8 / 8246AC80) first; called by the game's sub_836B3220
+sub_821F1A78  82471718  D3DDevice_RunCommandBuffer: (dev, buffer r4, predication select r5); a buffer of type 10 goes to 824A6CF8, the others flush the state against the buffer's dependency masks (+24.., +48/+56) and read +13920; called by sub_824679E8 as RunCommandBuffer(obj->device, buffer, 0)
+sub_824E0590  -         D3DDevice_InsertCallback: not in NCAA as a function: the ring helper 82443898 (dev, ring, flags, callback, context; writes the callback to the +11028 block's +16 / +20 for the interrupt callback 824A1850) is called only by SynchronizeToPresentationInterval, Swap's 82443C20, EndTiling, EndTiling's 824A94F0 (all hooked) and the device init's 824A97D8 (replaced by the native CreateDevice)
+sub_826411C0  -         D3DDevice_SetCommandBufferPredication: not in NCAA (only SetPredication 82443728, InitializeApiState and BeginCommandBuffer store +11060 / +11064)
+sub_824A2038  824A2038  D3DDevice_BeginIndexedVertices (the base's raw sub_BeginIndexedVertices, bound by hand in draw.cpp; this line keeps a rerun of the remap from unhooking it): stream 0 stride from r9 / 4 at +12904, INDEX32 r8 bit 2, VerticesRingEnd +13844
