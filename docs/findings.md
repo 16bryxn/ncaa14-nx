@@ -274,3 +274,32 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   is applied, at info level.
 - **Note:** rexglue-sdk 3dcc18b fixed the same field for Xenia's SPIR-V translator (word 3, not word 4). Renut already
   reads word 3.
+
+## 13. A Switch build without NVK still linked zlib
+
+- **Tag:** BASE-TOOL. **Status:** fixed (this commit).
+- **What:** with `REXGLUE_SWITCH_NVK=OFF`, two places still linked `z` unconditionally:
+  - plume's no-NVK branch (`app/thirdparty/plume/CMakeLists.txt`);
+  - the no-NVK `rex::nvk` interface library (`sdk/cmake/rexglue_switch.cmake`).
+  A devkitPro without the switch-zlib portlib stopped the link at `cannot find -lz`.
+- **Fix:** both link `z` only when `portlibs/switch/lib/libz.a` exists, as they already did for zstd. Nothing in the
+  link needed zlib: no undefined references after the change.
+
+## 14. Stock Ryubing rejects the current-process pseudo-handle in the guest memory calls
+
+- **Tag:** SDK (emulator only). **Status:** open; it needs the patched Ryubing the earlier ports used.
+- **What:**
+  - A homebrew NRO in Ryujinx has no loader, so `envGetOwnProcessHandle()` is invalid. guest_memory_switch.cpp
+    `Proc()` then passes `CUR_PROCESS_HANDLE` (0xFFFF8001) to `svcMapProcessCodeMemory`, `svcMapProcessMemory` and
+    `svcSetProcessMemoryPermission`.
+  - Ryubing 1.4.0 (D:\ncaa14\tools\ryubing) answers InvalidHandle (0xE401), so the first commit fails and
+    `Memory::Initialize` cannot take the XEX range. Ryujinx logs `MapProcessCodeMemory() = InvalidHandle`.
+  - Katamari's notes ran on "the user's patched Ryubing", which accepts the pseudo-handle.
+- **Tried, then reverted** (runs menu2-menu10): a real handle by sending the pseudo-handle to the process itself as an
+  IPC copy handle.
+  - Sync request, server end on its own thread: the thread start deadlocked while the first commit held the guest
+    memory lock (made before the lock, it ran).
+  - Async request with a user buffer, one thread.
+  - Both deliver a fixed `00000000 0000080C 0 0` to the server end, with no copy handles, even with the server header
+    cleared. Ryubing does not carry guest-to-guest messages as HOS does.
+- **Console:** not affected. hbloader gives the real handle.

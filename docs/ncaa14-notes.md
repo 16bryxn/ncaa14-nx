@@ -328,3 +328,36 @@ data), which the PC Renut build compiles.
   quarter with no crash. 56-57 fps, 1 % lows 14-25 fps. Readback 7.3 GB over 88,078 frames (in 4,224 of them).
   The only errors are `cache:` device-not-found (tempxml, xml, highlight, video): the game's cache partition is not
   mounted.
+
+## Switch (2026-12-08 07:00-)
+
+- switch-libopus 1.3-2 installed with devkitPro's pacman (the user's go-ahead; no other packages, no dependencies).
+  No Mesa / NVK download: the build is configured with `-DREXGLUE_SWITCH_NVK=OFF`, so Renut runs on deko3d only
+  (BANJO_SWITCH_NO_VULKAN, app/cmake/banjo_renut_gpu.cmake).
+- The shader tools banjo_renut_gpu.cmake needs (out/deko3d_tools, not committed):
+  - spirv-cross: RenderDoc 1.46's plugins/spirv copy (Vulkan SDK 1.4.357) at out/deko3d_tools/spirv-cross-build.
+  - uam 1.1.0: built from app/thirdparty/uam with devkitPro's msys2 clang64, at out/deko3d_tools/uam-build.
+- Switch shaders (tools/switch_shaders.ps1 with `--jobs 4 --uam-timeout 300`): 601 shaders, 601 compiled, 0 failed
+  (vs 222, ps 379). app/out/renut_switch: deko3d_glsl.bin 1.27 MB, shader_cache_switch.cpp, spirv_cache.zst.
+- The tomls: app/ncaa14_switch_defaults.toml (built in, NCAA14_BUILTIN_CONFIG) is Katamari's with the Katamari-only
+  keys removed (katamari_*, the native subs, fur shells, portrait, forwarder id, the handheld/docked heights) and
+  `renut_record_heap_mb = 16` added, as on the PC. MSAA and SMAA keys are left out, so the base Switch defaults
+  apply (MSAA off, SMAA on, 720p). app/ncaa14_switch.toml is the player's file next to the NRO.
+- Configure: a stale partial folder from 03:26 moved to app/out/switch_stale_0326. Configured cleanly with NVK
+  off (out/cfg_switch.cmd, out/cfg_switch_1.log). `plume: NVK driver /lib/libvulkan.a` is only a status line:
+  PLUME_SWITCH_NVK_LINK is OFF and build.ninja links no libvulkan, so nothing else needs NVK_SDK.
+- The emulator's SD: the NRO reads `sdmc:/switch/ncaa14-nx/game_root` (renut_app.h OnConfigurePaths) and its
+  settings from `ncaa14.toml` next to it. The game was copied there from D:\ncaa14\game (robocopy, 6.68 GB, game
+  data: never committed).
+- Build: build_switch_1 compiled all 1430 steps, then the link stopped at `cannot find -lz`. Two unconditional zlib
+  links in the no-NVK branches (docs/findings.md 13); fixed, build_switch_3 links. `app/out/switch/renut.nro`
+  147 MB. No build reran codegen or post_codegen.
+- Ryujinx (Ryubing 1.4.0, `tools/run_ryujinx.ps1` with out/emu_menu_test.toml: logging on, a capture every 10 s,
+  Start then A; the SD's toml put back after each run).
+  - What works: menu1 boots deko3d (Tegra X1), the 1280x720 swapchain, the image heap and uam's self-test.
+  - Where it stops: setup at guest memory. Stock Ryubing rejects the current-process pseudo-handle
+    (docs/findings.md 14).
+  - The IPC handle workaround (menu2-menu10) did not work and was reverted. The NRO in app/out/switch is rebuilt
+    from the committed source (build_switch_15).
+  - Main menu not reached in the emulator: it needs the patched Ryubing Katamari used (not on this machine).
+- Runs one at a time, 24.5 GB of free commit memory before each. Never the console.
