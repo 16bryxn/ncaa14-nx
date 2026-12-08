@@ -313,6 +313,26 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
   if (!InWindow(base_address, length)) {
     return nullptr;
   }
+  // ncaa14-nx (2026-12-08): the 0xE0000000 view starts 4 KB into physical memory (the 360's offset), so its last page
+  // (guest 0xFFFFF000) lay past physical memory's end, with no backing: a fault even on the console (the handler's
+  // physical commit takes only offsets inside physical memory). The 360 and the PC wrap it to physical page 0;
+  // NCAA reads there (-4 from a near-null pointer, findings 16). A view that runs past the end is mapped in two
+  // parts, the overhang from the start of physical memory.
+  constexpr size_t kPhysicalIni = 0x100000000ull;
+  constexpr size_t kPhysicalEnd = 0x120000000ull;
+  if (file_offset >= kPhysicalIni && file_offset < kPhysicalEnd && file_offset + length > kPhysicalEnd) {
+    auto* const b = static_cast<uint8_t*>(base_address);
+    const size_t first = kPhysicalEnd - file_offset;
+    if (!RexGmAddView(b, file_offset, first) || !RexGmAddView(b + first, kPhysicalIni, length - first)) {
+      REXLOG_ERROR("MapFileView: could not register the wrapped view 0x{:016X} (0x{:X} bytes from 0x{:X}); "
+                   "failure 0x{:08X}",
+                   reinterpret_cast<uintptr_t>(base_address), length, file_offset, RexGmLastResult());
+      return nullptr;
+    }
+    REXLOG_INFO("MapFileView: the view at 0x{:016X} wraps: its last 0x{:X} bytes from physical 0 (as the 360)",
+                reinterpret_cast<uintptr_t>(base_address), length - first);
+    return base_address;
+  }
   if (!RexGmAddView(static_cast<uint8_t*>(base_address), file_offset, length)) {
     REXLOG_ERROR("MapFileView: could not register the view 0x{:016X} (0x{:X} bytes from 0x{:X}); "
                  "failure 0x{:08X}",

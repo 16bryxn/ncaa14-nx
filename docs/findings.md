@@ -287,7 +287,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 14. Stock Ryubing rejects the current-process pseudo-handle in the guest memory calls
 
-- **Tag:** SDK (emulator only). **Status:** open; it needs the patched Ryubing the earlier ports used.
+- **Tag:** SDK (emulator only). **Status:** fixed in the emulator: ryubing-nx patch 1 (findings 15).
 - **What:**
   - A homebrew NRO in Ryujinx has no loader, so `envGetOwnProcessHandle()` is invalid. guest_memory_switch.cpp
     `Proc()` then passes `CUR_PROCESS_HANDLE` (0xFFFF8001) to `svcMapProcessCodeMemory`, `svcMapProcessMemory` and
@@ -303,3 +303,44 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - Both deliver a fixed `00000000 0000080C 0 0` to the server end, with no copy handles, even with the server header
     cleared. Ryubing does not carry guest-to-guest messages as HOS does.
 - **Console:** not affected. hbloader gives the real handle.
+
+## 15. ryubing-nx: the emulator for the Switch ports, patch 1 (the process pseudo-handle)
+
+- **Tag:** TOOLING. **Status:** built. `D:\devtools\ryubing-nx`: Ryubing 1.4.0 from the official repo
+  (git.ryujinx.app/ryubing/ryujinx, tag 1.4.0), branch `nx-ports`, one commit per patch (the list is in
+  `docs/nx-ports.md` in that repo).
+  - Setup: .NET SDK 10.0.303 in `dotnet\` (Microsoft's signed dotnet-install.ps1). NuGet packages and caches, the
+    CLI's home and NuGet's user config all under the folder (`build.ps1`), nothing on C:.
+  - Build: 2 min 36 s from clean, 49 s after a patch, 0 warnings.
+  - `tools/run_ryujinx.ps1` uses it by default; `-Stock` runs the stock 1.4.0.
+- **Patch 1 (commit c5b92ae):** SetProcessMemoryPermission, Map/UnmapProcessMemory and Map/UnmapProcessCodeMemory
+  resolve the current-process pseudo-handle (`GetKProcess`, as Ryubing's other process syscalls already do).
+  - Fixes findings 14: run nx1 passed guest memory setup and ran the game's code.
+  - **Upstream:** yes. An accuracy fix: HOS's kernel accepts the pseudo-handle in these calls.
+
+## 16. A negative D-form displacement from a near-null pointer read below the guest window on the Switch
+
+- **Tag:** SDK (codegen template and the Switch views; the console too). **Status:** fixed (this commit).
+- **What:**
+  - With `dform_disp_split` (renut_config.toml), the Switch's D-form address is `base + zext(reg) + disp`, with no
+    32-bit wrap. The template said a crossing of 2^32 "is a guest fault anyway".
+  - On the 360 (and the PC form, `(u32)(reg + disp)`) it is not: `lwz r9,-4(r9)` from r9 near 0 reads 0xFFFFxxxx.
+    NCAA's `sub_8247E128` does this: an array's last entry, read before its count is tested.
+  - Ryujinx run nx1 faulted in the page below the window (0xD535FF000, window at 0xD53600000), 85 s in.
+  - On the console the same access misses every handler (the window's fault-in, MMIO, SEH) and ends in the fatal
+    crash.
+- **Fix:** `REX_ADDR_D` wraps a negative displacement at 32 bits. d is always a literal, so the choice folds at
+  compile time; a positive displacement keeps the split form.
+  - Changed identically in sdk/resources/templates/codegen/pch_h.inja and app/generated/renut_pch.h, so codegen and
+    post_codegen were not rerun.
+  - The PC form is unchanged. The other direction (a positive displacement from 0xFFFFxxxx+) still does not wrap.
+- **Second part, the page that address reaches:**
+  - Run nx2 then faulted at base + 0xFFFFF000: guest 0xFFFFF000, the last page of the 0xE0000000 view.
+  - That view starts 4 KB into physical memory (the 360's offset; map_info's 0x100001000), so its last page lay one
+    page past physical memory's end, with no backing. The console's handler commits physical memory only inside it,
+    so this was a crash there too.
+  - The 360 and the PC wrap it to physical page 0.
+  - Fix: `MapFileView` (sdk/src/core/memory_switch.cpp) maps a view that runs past physical memory's end in two
+    parts, the overhang from physical 0. The log says "the view at ... wraps: its last 0x1000 bytes from physical 0".
+- **Checked:** run nx3 (Ryujinx, 300 s): no fault. Intros, title, attract mode and the first-run Favourite Team
+  screen.

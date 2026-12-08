@@ -4,9 +4,18 @@
 #   powershell -File tools/run_ryujinx.ps1 -Seconds 300 -Name emu1 [-Toml <a katamari.toml with test keys>]
 # renut-ultimate (2026-11-07): its own data folder (ryu-data\renut-ultimate, made from katamari-nx's), and the NRO of
 # app\out\<-Build> copied to its SD at each run (katamari-nx's folder and NRO are left alone).
-param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$MinCommitGB = 8, [string]$Build = "switch")
+param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$MinCommitGB = 8, [string]$Build = "switch",
+      [switch]$Stock)
 $root = Split-Path -Parent $PSScriptRoot
-$ryu = "D:\ncaa14\tools\ryubing\Ryujinx.exe"
+# ncaa14-nx (2026-12-08): the patched Ryubing (D:\devtools\ryubing-nx, branch nx-ports; docs/findings.md TOOLING
+# entries), framework-dependent on its own SDK. -Stock: the stock Ryubing 1.4.0 (which cannot start the runtime,
+# findings 14).
+if ($Stock) {
+    $ryu = "D:\ncaa14\tools\ryubing\Ryujinx.exe"
+} else {
+    $ryu = "D:\devtools\ryubing-nx\build\Ryujinx.exe"
+    $env:DOTNET_ROOT = "D:\devtools\ryubing-nx\dotnet"
+}
 $data = "D:\ncaa14\ryu-data\ncaa14"
 # Ryujinx starts an NRO without argv: the app then takes REX_SWITCH_FALLBACK_EXE (app/CMakeLists.txt) as its own path.
 $sd = Join-Path $data "sdcard\switch\ncaa14-nx"
