@@ -227,3 +227,39 @@ data), which the PC Renut build compiles.
 - 2026-12-07 ~20:15: the fresh codegen ran (49.5 s, exit 0), and post_codegen_3 was underway, past localize_native,
   when Claude Code stopped it because the PC was low on memory. app/generated is half processed. Do not build from it:
   rerun `python tools/post_codegen.py` in full, or the codegen and then post_codegen, when memory allows.
+- 2026-12-07 20:32: post_codegen_4, the rerun the user asked for, was stopped by Claude Code for low memory at the same
+  point as post_codegen_3: right after localize_native, which makes the next step, `lr_preserve.py --assume-indirect
+  --rewrite` (a whole-program proof), the likely peak. Free commit memory was 26 GB before and after; the once-a-minute
+  check never saw it below 6 GB, so the peak is short. The first full run (15:45) got through. app/generated is half
+  processed again: no build from it.
+- 2026-12-07 21:00-21:45: post_codegen_5, which the user ran outside Claude Code, exit 0. Checks: 12,029 tail calls
+  back, none followed by a stray `return;`; 83649F00 keeps `ctx.r3.u64 = ctx.r31.u64`; built_ptr_scan 0 candidates;
+  hook_bypass_check 334 hooked, 0 bypassed; direct_calls --check 0 convertible.
+- 21:54: the incremental build (build_pc_5) re-ran codegen and post_codegen itself. The app's codegen step lists the
+  post-codegen tools as dependencies, and tail_calls.py / post_codegen.py had changed since codegen.stamp. Claude Code
+  stopped the build's shell for low memory, but its ninja tree carried on; stopped by ID at 22:3x, at that point inside
+  `lr_preserve.py --assume-indirect --rewrite` with 6.4 GB private and growing (the memory peak, as suspected).
+  app/generated is a fresh codegen with a partial post_codegen: the next build re-runs both. Lesson: after changing a
+  post-codegen tool, run the build itself (outside Claude Code), not post_codegen by hand.
+
+### PC main menu on Renut Vulkan (2026-12-08 01:00-02:00)
+
+- build_pc_6 (run by the user outside Claude Code): codegen + post_codegen in full, then the compile, exit 0. Checks
+  as before: all clean (334 hooked, 0 bypassed).
+- boot4_vulkan: no crash for 120 s, audio decoding, but black. 16 draws dropped, "vertex shader A3A662F0 is not one
+  the renderer knows"; pipelines 0 built.
+- Diagnostics (temporary, removed): the VS slot (0x3310) held a registered record of kind PixelShader, and every
+  CreatePixelShader got a vertex container (bit 0 set) and every CreateVertexShader a pixel one. **The map had the
+  creates swapped**: 82499C70 memsets and copies the container to +0x368 (the vertex object), 82499A50 copies it to
+  +0x28 (the pixel one); the XGRegister calls they make follow (82499B78 vertex, 82499A18 pixel). Both bodies are the
+  same code apart from that offset, so the signature matcher could not tell them apart. Bindings swapped in shader.cpp
+  and tools/renut_hook_map_ncaa14.txt.
+- Next run: "vertex declaration B5D13450" (Common 0x00100005, in the game's own physical memory): CreateVertexDeclaration
+  had no counterpart placed. NCAA's is **82441B38** (count the 12-byte elements to stream 0xFF, allocate 56 + 12n with
+  82441AA0, init in place with 824419B0, which writes Common 0x00100005); its one caller 82441BB8. Bound by hand
+  (BANJO_RENUT_HOOK) + `direct_calls.py --redo` (2 files) + hook_bypass_check: 335 hooked, 0 bypassed.
+- boot9_vulkan / boot10_vulkan: **title screen at 30 s, the Play Now team select at 90 s**, 0 draws dropped, 0 fatal.
+  Milestone 1 (PC main menu) reached.
+- The build's codegen step reruns codegen + post_codegen only when codegen.build.stamp is older than one of its inputs
+  (the xex, app/config/*.toml, overrides.toml, renut_config.toml, renut_manifest.toml, rexglue.exe) or after the step
+  was interrupted; not for tools/*.py or app/src. build_pc_5's rerun came from the manifest and rexglue.exe (18:38).

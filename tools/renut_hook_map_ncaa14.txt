@@ -27,10 +27,10 @@ sub_824DB7B0  82498208  D3DVertexBuffer_Unlock: lwz r11,24(r3); clear the low bi
 sub_824DB448  82497E38  D3D_UnlockResource: (resource, base address r4, mip address r5); VertexBuffer_Unlock's tail call
 sub_824D2090  824A0838  D3DTexture_GetSurfaceLevel: (texture, level r4): the layout helper 824573C0 with slice 0, a 0x30 header
 sub_824D2228  824A0B68  D3DVolumeTexture_GetVolumeLevel: (texture, level r4): as GetSurfaceLevel with a 0x20 header (a volume)
-sub_824D6120  82499A50  D3DDevice_CreateVertexShader: (pFunction r3): header 40 + virtual size (+0x340 for the two-binding flag), memcpy 83081FE0, physical 0xB5800000, memcpy, XGRegisterVertexShader 82499A18, Common |= 0x100000
-sub_824D6010  82499C70  D3DDevice_CreatePixelShader: the same shape, XGRegisterPixelShader 82499B78
-sub_824D4838  82499A18  XGRegisterVertexShader: (shader, physical), CreateVertexShader's call
-sub_826375A0  82499B78  XGRegisterPixelShader: (shader, physical), CreatePixelShader's call (unhooked in Katamari: bind it)
+sub_824D6120  82499C70 [swapped 2026-12-08: see shader.cpp]  D3DDevice_CreateVertexShader: (pFunction r3): header 40 + virtual size (+0x340 for the two-binding flag), memcpy 83081FE0, physical 0xB5800000, memcpy, XGRegisterVertexShader 82499A18, Common |= 0x100000
+sub_824D6010  82499A50 [swapped 2026-12-08: see shader.cpp]  D3DDevice_CreatePixelShader: the same shape, XGRegisterPixelShader 82499B78
+sub_824D4838  82499B78 [swapped 2026-12-08: see shader.cpp]  XGRegisterVertexShader: (shader, physical), CreateVertexShader's call
+sub_826375A0  82499A18 [swapped 2026-12-08: see shader.cpp]  XGRegisterPixelShader: (shader, physical), CreatePixelShader's call (unhooked in Katamari: bind it)
 sub_824E0298  82457B70  D3D_CDevice_KickOff: what every inlined ring write calls when the ring is past its limit (139 callers); skips while InKickOff (+13600, Katamari 13216) or the no-hardware flag (+11068 bit 0x80); KickOffSegment 82455C48; returns m_pRing (lwz r3,48(r31))
 sub_824E0110  82455C48  D3D_CDevice_KickOffSegment: KickOff's call (to check: reads +11069 bit 0x20, +15332, +13920)
 sub_824DFC48  82449E58  D3D_CDevice_BlockOnFence: (dev, fence r4, type r5, no_kick r6): completion pointer +11024, tag +11036, kicks (82457B70) when the fence is the current tag and not InKickOff (+13600)
@@ -90,3 +90,4 @@ sub_821F1A78  82471718  D3DDevice_RunCommandBuffer: (dev, buffer r4, predication
 sub_824E0590  -         D3DDevice_InsertCallback: not in NCAA as a function: the ring helper 82443898 (dev, ring, flags, callback, context; writes the callback to the +11028 block's +16 / +20 for the interrupt callback 824A1850) is called only by SynchronizeToPresentationInterval, Swap's 82443C20, EndTiling, EndTiling's 824A94F0 (all hooked) and the device init's 824A97D8 (replaced by the native CreateDevice)
 sub_826411C0  -         D3DDevice_SetCommandBufferPredication: not in NCAA (only SetPredication 82443728, InitializeApiState and BeginCommandBuffer store +11060 / +11064)
 sub_824A2038  824A2038  D3DDevice_BeginIndexedVertices (the base's raw sub_BeginIndexedVertices, bound by hand in draw.cpp; this line keeps a rerun of the remap from unhooking it): stream 0 stride from r9 / 4 at +12904, INDEX32 r8 bit 2, VerticesRingEnd +13844
+sub_824D4C50  82441B38  D3DDevice_CreateVertexDeclaration: (pElements r3): count to stream 0xFF, alloc 56+12n, init 824419B0 (Common 0x00100005); found 2026-12-08 from a run (declarations in the game's own memory)
