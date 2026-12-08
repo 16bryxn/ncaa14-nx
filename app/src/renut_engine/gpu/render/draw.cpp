@@ -20285,6 +20285,139 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
   list.clear();
 }
 
+// ncaa14-nx (2026-12-08, ncaa14_resolve_readback_large; the user chose it): NCAA Football 14 renders the playing field
+// at a game's start into a 1024x2048 8_8_8_8 target, resolves it (and its mips, by rects) into a texture, and its CPU
+// then makes the field's DXT1 texture from that memory. Renut kept the resolves on the host, so the CPU compressed
+// zeros and the field was black (RenderDoc: the field draw's BC1 1024x2048 exactly 0). A resolve into a large 2D
+// 8_8_8_8 texture (both sides at least 1024, at 1x: the screen-size resolves of every frame are 1280x720 and stay on
+// the host) is now copied back to its guest memory, every guest level, in the guest's layout and byte order, when its
+// frame's GPU work is done (the small readback's way). A texture resolved again in the same frame is copied again into
+// the same place: the last one is what lands.
+REXCVAR_DEFINE_BOOL(ncaa14_resolve_readback_large, true, "Banjo/Renut",
+                    "ncaa14-nx: a resolve into a large 2D 8_8_8_8 texture (both sides at least 1024, at 1x) is also "
+                    "copied back to guest memory, every level, when its frame's GPU work is done, where the game's CPU "
+                    "reads it (NCAA's field texture, compressed by the CPU; without it the field is black). false: "
+                    "kept on the host only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct LargeReadbackLevel {
+  u32 offset, width, height, row_texels;
+};
+struct LargeReadback {
+  u32 base_page;
+  u32 desc[6];
+  u32 width, height, levels;
+  LargeReadbackLevel level[14];
+};
+constexpr u64 kLargeReadbackBytes = 48ull << 20;  // a frame's large readbacks (the field: about 11 MB with its mips)
+std::vector<LargeReadback> g_large_readbacks[kFramesInFlight];
+plume::RenderBuffer *g_large_readback_buffer[kFramesInFlight] = {};  // kept until exit
+u64 g_large_readback_used[kFramesInFlight] = {};
+uint64_t g_large_readbacks_done = 0;
+bool LargeReadbackDestination(const HostTexture *d) {
+  static const bool on = REXCVAR_GET(ncaa14_resolve_readback_large);
+  return on && d && d->texture && d->dimension == TextureDimension::Tex2D && !d->stacked && d->width >= 1024 &&
+         d->height >= 1024 && d->guest_format == GpuTextureFormat::Fmt8_8_8_8 &&
+         d->host_format == plume::RenderFormat::R8G8B8A8_UNORM && d->scale.Factor() == 1.0f && d->base_page &&
+         !d->handed_from && !d->held_current;
+}
+void QueueLargeReadbackLocked(VideoState &s, HostTexture *dest) {
+  std::vector<LargeReadback> &list = g_large_readbacks[s.frame];
+  LargeReadback *entry = nullptr;
+  for (LargeReadback &r : list)
+    if (r.base_page == dest->base_page && std::equal(r.desc, r.desc + 6, dest->desc))
+      entry = &r;
+  if (!entry) {
+    LargeReadback r{};
+    r.base_page = dest->base_page;
+    std::copy(dest->desc, dest->desc + 6, r.desc);
+    r.width = dest->width;
+    r.height = dest->height;
+    r.levels = std::clamp<u32>(dest->mip_levels, 1u, 14u);
+    u64 at = g_large_readback_used[s.frame];
+    for (u32 l = 0; l < r.levels; ++l) {
+      at = (at + 511) & ~u64(511);  // D3D12's placement alignment
+      LargeReadbackLevel &lv = r.level[l];
+      lv.width = std::max(1u, r.width >> l);
+      lv.height = std::max(1u, r.height >> l);
+      lv.row_texels = (lv.width + 63) & ~63u;  // 256-byte rows
+      lv.offset = u32(at);
+      at += u64(lv.row_texels) * 4u * lv.height;
+    }
+    if (at > kLargeReadbackBytes)
+      return;
+    g_large_readback_used[s.frame] = at;
+    list.push_back(r);
+    entry = &list.back();
+  }
+  plume::RenderBuffer *&buffer = g_large_readback_buffer[s.frame];
+  if (!buffer)
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kLargeReadbackBytes)).release();
+  if (!buffer)
+    return;
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
+  for (u32 l = 0; l < entry->levels; ++l) {
+    const LargeReadbackLevel &lv = entry->level[l];
+    const plume::RenderBox box(0, 0, int32_t(lv.width), int32_t(lv.height));
+    s.command_list->copyTextureRegion(
+        plume::RenderTextureCopyLocation::PlacedFootprint(buffer, plume::RenderFormat::R8G8B8A8_UNORM, lv.width,
+                                                           lv.height, 1, lv.row_texels, lv.offset),
+        plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), l), 0, 0, 0, &box);
+  }
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
+  g_bound.framebuffer = nullptr;  // the copies end any render pass
+}
+void CompleteLargeReadbacksLocked(uint32_t slot) {
+  std::vector<LargeReadback> &list = g_large_readbacks[slot];
+  if (list.empty())
+    return;
+  plume::RenderBuffer *buffer = g_large_readback_buffer[slot];
+  const plume::RenderRange range(0, g_large_readback_used[slot]);
+  if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
+    for (const LargeReadback &r : list) {
+      TextureFetch fetch;
+      std::copy(r.desc, r.desc + 6, fetch.dword);
+      const u32 endian = (r.desc[1] >> 6) & 3u;
+      const bool tiled = (r.desc[0] >> 31) != 0;
+      for (u32 l = 0; l < r.levels; ++l) {
+        const LargeReadbackLevel &lv = r.level[l];
+        const TextureLevelLayout layout = GetTextureLevelLayout(fetch, l);
+        if (!layout.page || !layout.pitch_texels)
+          continue;
+        u8 *guest = GuestPhysicalPtr<u8>((layout.page << 12) + layout.offset);
+        if (!guest)
+          continue;
+        const u32 ox = layout.in_tail ? layout.tail_x_blocks : 0u, oy = layout.in_tail ? layout.tail_y_blocks : 0u;
+        for (u32 y = 0; y < lv.height; ++y) {
+          const u8 *row = data + lv.offset + u64(y) * lv.row_texels * 4u;
+          for (u32 x = 0; x < lv.width; ++x) {
+            u32 v;
+            std::memcpy(&v, row + x * 4u, 4);
+            switch (endian) {
+            case 1: v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu); break;  // 8in16
+            case 2: v = __builtin_bswap32(v); break;                                // 8in32
+            case 3: v = (v << 16) | (v >> 16); break;                               // 16in32
+            default: break;
+            }
+            const u32 tx = x + ox, ty = y + oy;
+            const u32 at = tiled ? TiledOffset2D(tx, ty, layout.pitch_texels, 2) : (ty * layout.pitch_texels + tx) * 4u;
+            std::memcpy(guest + at, &v, 4);
+          }
+        }
+      }
+      if (g_large_readbacks_done++ < 8) {
+        u32 first;
+        std::memcpy(&first, data + r.level[0].offset, 4);
+        RGPU_INFO("[renut] large resolve readback {}: {}x{}, {} levels, to guest page {:05X} ({}, endian {}), texel 0 "
+                  "{:08X} (ncaa14_resolve_readback_large)", g_large_readbacks_done, r.width, r.height, r.levels,
+                  r.base_page, tiled ? "tiled" : "linear", endian, first);
+      }
+    }
+    buffer->unmap();
+  }
+  list.clear();
+  g_large_readback_used[slot] = 0;
+}
+
 bool ReadbackDestination(const HostTexture *dest) {
   return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width == 1 && dest->height == 1 &&
          dest->host_format == plume::RenderFormat::R32_FLOAT;
@@ -20293,6 +20426,10 @@ bool ReadbackDestination(const HostTexture *dest) {
 void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level) {
   if (!slice && !z && !level && SmallReadbackDestination(dest)) {  // ssasr-nx (2026-11-28)
     QueueSmallReadbackLocked(s, dest);
+    return;
+  }
+  if (!slice && !z && LargeReadbackDestination(dest)) {  // ncaa14-nx (2026-12-08): any level (all are copied)
+    QueueLargeReadbackLocked(s, dest);
     return;
   }
   if (!ReadbackDestination(dest) || !dest->texture || slice || z || level || !dest->base_page)
@@ -20361,6 +20498,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
 
 void CompleteResolveReadbacksLocked(uint32_t slot) {
   CompleteSmallReadbacksLocked(slot);  // ssasr-nx (2026-11-28)
+  CompleteLargeReadbacksLocked(slot);  // ncaa14-nx (2026-12-08)
   std::vector<ResolveReadback> &list = g_resolve_readbacks[slot];
   if (list.empty())
     return;
