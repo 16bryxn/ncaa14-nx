@@ -166,8 +166,8 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 ## 7. The field texture is built on the GPU, resolved, then compressed by the CPU: Renut never writes it back
 
 - **Tag:** RENUT (resolve readback), NCAA-ONLY (the field). **Status:** fixed (the user chose readback). The first
-  version, whole-texture copies of level 0, is commit 8c33f00e; the rect readback below is in the 2026-12-08 night
-  commit (see finding 8 onward).
+  version, whole-texture copies of level 0, is commit 8c33f00e; the rect readback below is commit 14df6486 (see
+  finding 8 onward).
 - **What:**
   - At the start of a game, NCAA renders the field into a 1024x2048 k_8_8_8_8 target (A69E1470). It resolves that
     into texture B5CF3830, with mip levels 1-3 by rects, plus a 1024x256 surface (A6ABA030) at (1024,0).
@@ -200,7 +200,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 ## 8. A resolve into level n landed in level 0's top-left corner: the crowd flickered
 
 - **Tag:** RENUT (any game that resolves into a destination's smaller levels). **Status:** fixed (`ncaa14_resolve_levels`,
-  on; 2026-12-08 night commit).
+  on; commit 14df6486).
 - **What:**
   - A colour resolve destination got one host level, and every resolve path wrote at the level's coordinates into
     level 0.
@@ -221,7 +221,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 ## 9. A fence completes once the render thread has recorded the work, not once the GPU ran it
 
 - **Tag:** RENUT, SDK (mirrors rexglue-sdk 3dcc18b, "resolve readback exact and fence-ordered", which defers guest
-  fence writes in Xenia). **Status:** fixed (`ncaa14_fence_waits_readbacks`, on; 2026-12-08 night commit).
+  fence writes in Xenia). **Status:** fixed (`ncaa14_fence_waits_readbacks`, on; commit 14df6486).
 - **What:**
   - Renut's QueueFenceCompletion completed a guest fence when the render thread reached it.
   - A CPU waiting on that fence, to compress the resolved memory, could read it before the host GPU had copied the
@@ -236,7 +236,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 - **Tag:** RENUT (XenosRecomp; any game whose shaders use getGradients), XDK-21250 (the shader compiler emits it for
   ddx/ddy pairs). **Status:** fixed (`shader_recompiler.cpp`; `RENUT_RECOMP_GRADIENTS=0` in the translator's
-  environment leaves it out as before; 2026-12-08 night commit). The shader cache is made again; codegen is not rerun.
+  environment leaves it out as before; commit 14df6486). The shader cache is made again; codegen is not rerun.
 - **What:**
   - ShaderRecompiler::recompile(TextureFetchInstruction) returned early for every fetch opcode except tfetch,
     getWeights and getCompTexLOD. getGradients wrote nothing, so its destination kept what the register held.
@@ -255,7 +255,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 11. A multi-level resolve destination's levels the CPU writes stayed black
 
-- **Tag:** RENUT. **Status:** fixed (`ncaa14_resolve_levels_from_memory`, on; 2026-12-08 night commit).
+- **Tag:** RENUT. **Status:** fixed (`ncaa14_resolve_levels_from_memory`, on; commit 14df6486).
 - **What:**
   - With finding 8, a destination has its guest levels, but only the levels a resolve wrote have content.
   - NCAA's 512x512 jersey number mask is resolved into level 0 only. Its levels 1-4 were zeros in captures rdc9 and
@@ -268,7 +268,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 12. The "exponent adjust ... which Renut does not apply" line was stale
 
-- **Tag:** RENUT (tooling). **Status:** fixed (2026-12-08 night commit).
+- **Tag:** RENUT (tooling). **Status:** fixed (commit 14df6486).
 - **What:** `sasrt_renut_texture_exp_adjust` (on by default) applies the fetch's exponent adjust: draw.cpp puts dword 3
   bits 13-18 into the texture index's bits 20-25. The 10 s line still said Renut ignores it. It now says whether it
   is applied, at info level.

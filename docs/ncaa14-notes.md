@@ -323,3 +323,8 @@ data), which the PC Renut build compiles.
 - Runs: rb1-rb3, fl1, lv1, lv2, fw1, dg1, lf1 (out/pc_runs). Captures rdc7-rdc10 (app/out/pc/capturas/rdc; game data,
   never committed).
 - Builds: build_pc_19-26. None reran codegen or post_codegen. build_pc_26 rebuilt XenosRecomp and the shader cache.
+- Checks of the numbers fix: gr1 (Auburn at Alabama) and gr2 (Florida at Alabama, a scripted kickoff: `206:RSDOWN@1.2,207.3:RSUP@0.4`). The numbers are crisp near and far, front and back.
+- **A full quarter:** q1 (26 min; A every 2 s and a kick every 90 s) went through the first half and into the 3rd
+  quarter with no crash. 56-57 fps, 1 % lows 14-25 fps. Readback 7.3 GB over 88,078 frames (in 4,224 of them).
+  The only errors are `cache:` device-not-found (tempxml, xml, highlight, video): the game's cache partition is not
+  mounted.
