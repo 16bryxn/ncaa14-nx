@@ -375,3 +375,23 @@ data), which the PC Renut build compiles.
 - The day run q1 had similar 1 % lows (14-25 fps).
 - Next step, if wanted: a CPU profile of a snow night game; pipeline builds and readback separated from game-thread
   time.
+
+## Switch in the patched emulator (2026-12-08 15:20-17:25)
+
+- ryubing-nx patch 1 (findings 15) and two port fixes (findings 16: negative D-form displacements and the
+  0xE0000000 view's last page). Both port fixes would have crashed the console too.
+- Runs nx1-nx9, `tools/run_ryujinx.ps1` (the patched Ryubing by default):
+  - nx3: intros, title, attract mode, Favourite Team.
+  - nx4 and nx6: the Nike Skills Trainer. Scripted taps were missed at the main menu; `@3r` presses (held for 3
+    controller reads) are the reliable form.
+  - nx5: Exhibition, Auburn at Alabama, to the kickoff at about 597 s. No kick input, so it stayed there.
+  - nx9: the user played by hand, a night Exhibition through kickoff and plays.
+  - **No Switch-only crash** from boot to gameplay. About 11-30 fps in the emulator.
+- The picture in the emulator:
+  - **Dark night stands (nx5):** Ryubing's missing PRMT. With `banjo_deko3d_uam_prmt = false` (nx9) the night
+    stadium, lights and crowd draw. The console runs PRMT in hardware.
+  - **Open: helmets light or pink and no facemasks, both teams (nx9).** The PC draws crimson helmets with grey
+    facemasks. Either an emulator gap (vertex colours' red/blue order, 3D texture copies) or a deko3d bug.
+    Time-boxed: the console run decides.
+- Console test package: out/console_pkg/run1 (README.txt there; NRO of commit 2746ed5e, the prebuilt DKSH cache
+  from the emulator's pipeline list, the test toml). Logs come back to out/console_runs/run1.
