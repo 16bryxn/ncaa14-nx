@@ -5,6 +5,7 @@
 #include <rex/frame_latency.h>
 #include "renut_engine/display_sync.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/ultimate.h"  // ncaa14-nx: TextureExpAdjustOn (the exponent adjust line)
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/d3d/d3d_native.h"  // banjo-nx (2026-10-26): g_touch_compare
 #include "renut_engine/gpu/d3d/tags_narrow_map.h"  // ssasr-nx (941eac99, N18; port 388)
@@ -1829,8 +1830,11 @@ void StatsGameFrame() {
   if (const uint64_t n = g_exp_adjust[0].exchange(0, std::memory_order_relaxed)) {
     const uint64_t neg = g_exp_adjust[1].exchange(0, std::memory_order_relaxed);
     const uint64_t pos = g_exp_adjust[2].exchange(0, std::memory_order_relaxed);
-    REXLOG_WARN("[renut] exponent adjust: {} texture binds with a fetch exponent adjust ({} negative, {} positive), "
-                "which Renut does not apply (the sampled values are 2^adjust too large or small)", n, neg, pos);
+    // ncaa14-nx (2026-12-08): it is applied (sasrt_renut_texture_exp_adjust, on by default: draw.cpp's texture indices
+    // bits 20-25); the line said it was not.
+    REXLOG_INFO("[renut] exponent adjust: {} texture binds with a fetch exponent adjust ({} negative, {} positive), "
+                "{} (sasrt_renut_texture_exp_adjust)", n, neg, pos,
+                TextureExpAdjustOn() ? "applied" : "NOT applied: the sampled values are 2^adjust too large or small");
   }
   if (REXCVAR_GET(banjo_deko3d_skin_once)) {
     uint64_t k[8];

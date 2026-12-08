@@ -295,6 +295,8 @@ namespace plume {
         std::vector<const VulkanTexture *> colorAttachments;
         const VulkanTexture *depthAttachment = nullptr;
         std::unique_ptr<VulkanTextureView> depthAttachmentView = nullptr;
+        // ncaa14-nx (2026-12-08): a level-0 view of a colour attachment with more levels (an attachment view takes one).
+        std::vector<std::unique_ptr<VulkanTextureView>> colorLevelViews;
         bool depthAttachmentReadOnly = false;
         uint32_t width = 0;
         uint32_t height = 0;

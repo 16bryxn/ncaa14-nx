@@ -141,6 +141,7 @@ extern "C" void RexSwitchWakeAddress(volatile uint32_t* word, int32_t count);
 
 namespace renut::gpu {
 void SettleExportsForFence();  // port 170: render/draw.cpp (banjo_fence_waits_exports)
+void SettleReadbacksForFence();  // ncaa14-nx (2026-12-08): render/draw.cpp (ncaa14_fence_waits_readbacks)
 }
 
 namespace renut::gpu::render_thread {
@@ -1374,6 +1375,7 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
 void QueueFenceCompletion(u32 completion_va, u32 fence, uint64_t after_callback) {
   QueueUnlocked([completion_va, fence, after_callback] {
     ::renut::gpu::SettleExportsForFence();  // port 170 (banjo_fence_waits_exports; nothing when off)
+    ::renut::gpu::SettleReadbacksForFence();  // ncaa14-nx (2026-12-08, ncaa14_fence_waits_readbacks)
     bool wake;
     {
       std::lock_guard lock(g_mutex);

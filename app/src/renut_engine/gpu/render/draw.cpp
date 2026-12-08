@@ -20285,137 +20285,221 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
   list.clear();
 }
 
-// ncaa14-nx (2026-12-08, ncaa14_resolve_readback_large; the user chose it): NCAA Football 14 renders the playing field
-// at a game's start into a 1024x2048 8_8_8_8 target, resolves it (and its mips, by rects) into a texture, and its CPU
-// then makes the field's DXT1 texture from that memory. Renut kept the resolves on the host, so the CPU compressed
-// zeros and the field was black (RenderDoc: the field draw's BC1 1024x2048 exactly 0). A resolve into a large 2D
-// 8_8_8_8 texture (both sides at least 1024, at 1x: the screen-size resolves of every frame are 1280x720 and stay on
-// the host) is now copied back to its guest memory, every guest level, in the guest's layout and byte order, when its
-// frame's GPU work is done (the small readback's way). A texture resolved again in the same frame is copied again into
-// the same place: the last one is what lands.
-REXCVAR_DEFINE_BOOL(ncaa14_resolve_readback_large, true, "Banjo/Renut",
-                    "ncaa14-nx: a resolve into a large 2D 8_8_8_8 texture (both sides at least 1024, at 1x) is also "
-                    "copied back to guest memory, every level, when its frame's GPU work is done, where the game's CPU "
-                    "reads it (NCAA's field texture, compressed by the CPU; without it the field is black). false: "
-                    "kept on the host only")
+// ncaa14-nx (2026-12-08, ncaa14_resolve_readback; the user chose readback for the field): NCAA Football 14 renders
+// textures at a game's start and its CPU makes DXT textures from the resolves' memory: the field (1024x2048 with its
+// mips), the turf (256x512, levels 0-4), each player's uniform and number pieces (128x128, levels 0-3; 512x512,
+// 512x1024, 2048x256), what the bench and the sideline players wear. Renut kept resolves on the host, so the CPU
+// compressed zeros or stale memory: the field black, the turf dark, the bench players one flat colour (RenderDoc: their
+// draws' 256x4096 BC3 a single navy, the field's BC1 exactly 0; the resolve census, ncaa14_resolve_census: every one of
+// them "host only"). Each resolve into a 2D 8_8_8_8 texture at 1x is now also copied back to its guest memory: the
+// resolve's own rect, right after it (in command order: a resolve into level n is written into the host texture's
+// level 0, which the next one overwrites), into the guest level's place (its layout: tiled or linear, a packed tail),
+// in the guest's byte order, when its frame's GPU work is done (the small readback's way: a frame or two late, nothing
+// waits). Not a destination of the screen's size or a halving of it (1280x720, 640x360 ... 20x11: the scene and its
+// post-processing chain of every frame, which only the GPU reads; per-frame readbacks would cost the Switch a copy and
+// a write of guest memory a frame). A rule leaving out a destination resolved again a frame or two after the last time
+// was tried and dropped: the uniform numbers' pieces are made one after another in the same scratch memory a frame
+// apart, and with it half a 7 was missing. Nor one left out once a draw sampled it: the uniform composites are sampled
+// as they are made (Auburn's white jerseys came out crimson, the last composite made there). A destination and level
+// resolved in each of the last 60 frames is (the crowd's, every frame; the start's composites take about 35 frames). A destination whose view exchanges X and Z (view_swap_red_blue: the guest's
+// resolve stores its red and blue exchanged) has them exchanged in guest memory too (else Alabama's crimson came out
+// purple). Bytes copied: logged every 10 s (the last 10 s, the most in a frame, the game's total).
+REXCVAR_DEFINE_BOOL(ncaa14_resolve_readback, true, "Banjo/Renut",
+                    "ncaa14-nx: a resolve into a 2D 8_8_8_8 texture (at 1x) is also copied back to guest memory, its "
+                    "rect into the guest level's place, when its frame's GPU work is done, where the game's CPU reads "
+                    "it (NCAA's field, turf and uniform textures, compressed by the CPU; without it the field is black "
+                    "and the bench players flat blue). Not a destination resolved every frame. false: kept on the host")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-struct LargeReadbackLevel {
-  u32 offset, width, height, row_texels;
-};
-struct LargeReadback {
-  u32 base_page;
+struct RectReadback {
   u32 desc[6];
-  u32 width, height, levels;
-  LargeReadbackLevel level[14];
+  u32 level, x, y, width, height, offset, row_texels;
+  bool swap_red_blue;
 };
-constexpr u64 kLargeReadbackBytes = 48ull << 20;  // a frame's large readbacks (the field: about 11 MB with its mips)
-std::vector<LargeReadback> g_large_readbacks[kFramesInFlight];
-plume::RenderBuffer *g_large_readback_buffer[kFramesInFlight] = {};  // kept until exit
-u64 g_large_readback_used[kFramesInFlight] = {};
-uint64_t g_large_readbacks_done = 0;
-bool LargeReadbackDestination(const HostTexture *d) {
-  static const bool on = REXCVAR_GET(ncaa14_resolve_readback_large);
-  return on && d && d->texture && d->dimension == TextureDimension::Tex2D && !d->stacked && d->width >= 1024 &&
-         d->height >= 1024 && d->guest_format == GpuTextureFormat::Fmt8_8_8_8 &&
-         d->host_format == plume::RenderFormat::R8G8B8A8_UNORM && d->scale.Factor() == 1.0f && d->base_page &&
-         !d->handed_from && !d->held_current;
+constexpr u64 kRectReadbackBytes = 48ull << 20;  // a frame's readbacks (the field: 8 MB a level 0)
+std::vector<RectReadback> g_rect_readbacks[kFramesInFlight];
+plume::RenderBuffer *g_rect_readback_buffer[kFramesInFlight] = {};  // kept until exit
+u64 g_rect_readback_used[kFramesInFlight] = {};
+uint64_t g_rect_readbacks_done = 0, g_rect_readbacks_screen = 0, g_rect_readbacks_streak = 0, g_rect_readbacks_full = 0;
+uint64_t g_rect_bytes_total = 0, g_rect_bytes_window = 0, g_rect_bytes_frame_max = 0, g_rect_frames_window = 0;
+uint64_t g_rect_frames_with_readback = 0;
+struct RectStreak {
+  uint64_t last_frame = ~0ull, frames = 0;  // consecutive frames it was resolved in
+};
+constexpr uint64_t kRectReadbackStreak = 60;
+std::unordered_map<u64, RectStreak> g_rect_streaks;  // base page and level
+uint64_t g_readback_frames = 0;                         // frames whose GPU work is done (CompleteResolveReadbacksLocked)
+bool RectReadbackDestination(const HostTexture *d) {
+  static const bool on = REXCVAR_GET(ncaa14_resolve_readback);
+  return on && d && d->texture && d->dimension == TextureDimension::Tex2D && !d->stacked &&
+         d->guest_format == GpuTextureFormat::Fmt8_8_8_8 && d->host_format == plume::RenderFormat::R8G8B8A8_UNORM &&
+         d->scale.Factor() == 1.0f && d->base_page && !d->handed_from && !d->held_current;
 }
-void QueueLargeReadbackLocked(VideoState &s, HostTexture *dest) {
-  std::vector<LargeReadback> &list = g_large_readbacks[s.frame];
-  LargeReadback *entry = nullptr;
-  for (LargeReadback &r : list)
-    if (r.base_page == dest->base_page && std::equal(r.desc, r.desc + 6, dest->desc))
-      entry = &r;
-  if (!entry) {
-    LargeReadback r{};
-    r.base_page = dest->base_page;
-    std::copy(dest->desc, dest->desc + 6, r.desc);
-    r.width = dest->width;
-    r.height = dest->height;
-    r.levels = std::clamp<u32>(dest->mip_levels, 1u, 14u);
-    u64 at = g_large_readback_used[s.frame];
-    for (u32 l = 0; l < r.levels; ++l) {
-      at = (at + 511) & ~u64(511);  // D3D12's placement alignment
-      LargeReadbackLevel &lv = r.level[l];
-      lv.width = std::max(1u, r.width >> l);
-      lv.height = std::max(1u, r.height >> l);
-      lv.row_texels = (lv.width + 63) & ~63u;  // 256-byte rows
-      lv.offset = u32(at);
-      at += u64(lv.row_texels) * 4u * lv.height;
-    }
-    if (at > kLargeReadbackBytes)
-      return;
-    g_large_readback_used[s.frame] = at;
-    list.push_back(r);
-    entry = &list.back();
+// The screen (1280x720) and its halvings, rounded either way (80x45, 40x23 / 40x22, 20x11).
+bool ScreenDerivedSize(u32 w, u32 h) {
+  for (u32 k = 0; k < 8; ++k)
+    if (w == (1280u >> k) && (h == (720u >> k) || h == ((720u + (1u << k) - 1) >> k)))
+      return true;
+  return false;
+}
+void QueueRectReadbackLocked(VideoState &s, HostTexture *dest, u32 level, i32 x, i32 y, u32 w, u32 h) {
+  if (ScreenDerivedSize(dest->width, dest->height)) {
+    ++g_rect_readbacks_screen;
+    return;
   }
-  plume::RenderBuffer *&buffer = g_large_readback_buffer[s.frame];
+  // Resolved in each of the last kRectReadbackStreak frames: a target of every frame, the GPU's (NCAA's crowd
+  // textures, about 1 MB a frame); its readbacks stop. The game's start makes all its composites in about 35 frames.
+  const u64 key = u64(dest->base_page) << 4 | (level & 15u);  // its memory (one header takes many in turn)
+  {
+    RectStreak &st = g_rect_streaks[key];
+    if (st.last_frame + 1 == g_readback_frames)
+      ++st.frames;
+    else if (st.last_frame != g_readback_frames)
+      st.frames = 0;
+    st.last_frame = g_readback_frames;
+    if (st.frames >= kRectReadbackStreak) {
+      ++g_rect_readbacks_streak;
+      return;
+    }
+  }
+  // The level's own image (ncaa14_resolve_levels), else level 0's corner, where the resolve was written.
+  static const bool levels = REXCVAR_QUERY(bool, ncaa14_resolve_levels);
+  if (levels && level >= dest->mip_levels)
+    return;  // not written on the host (ResolveTargetsLockedImpl)
+  const u32 src_level = level < dest->mip_levels ? level : 0u;
+  const u32 lw = std::max(1u, dest->width >> src_level), lh = std::max(1u, dest->height >> src_level);
+  if (!w || !h || x < 0 || y < 0 || u32(x) + w > lw || u32(y) + h > lh)
+    return;
+  const u32 row_texels = (w + 63) & ~63u;  // 256-byte rows
+  const u64 at = (g_rect_readback_used[s.frame] + 511) & ~u64(511);  // D3D12's placement alignment
+  if (at + u64(row_texels) * 4u * h > kRectReadbackBytes) {
+    if ((g_rect_readbacks_full++ & 63) == 0)
+      RGPU_WARN("[renut] resolve readback: a frame's {} MB are full, {}x{} into {:08X} level {} not read back ({} so "
+                "far; ncaa14_resolve_readback)", kRectReadbackBytes >> 20, w, h, dest->guest_va, level,
+                g_rect_readbacks_full);
+    return;
+  }
+  plume::RenderBuffer *&buffer = g_rect_readback_buffer[s.frame];
   if (!buffer)
-    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kLargeReadbackBytes)).release();
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kRectReadbackBytes)).release();
   if (!buffer)
     return;
-  TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
-  for (u32 l = 0; l < entry->levels; ++l) {
-    const LargeReadbackLevel &lv = entry->level[l];
-    const plume::RenderBox box(0, 0, int32_t(lv.width), int32_t(lv.height));
-    s.command_list->copyTextureRegion(
-        plume::RenderTextureCopyLocation::PlacedFootprint(buffer, plume::RenderFormat::R8G8B8A8_UNORM, lv.width,
-                                                           lv.height, 1, lv.row_texels, lv.offset),
-        plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), l), 0, 0, 0, &box);
+  RectReadback r{};
+  std::copy(dest->desc, dest->desc + 6, r.desc);
+  r.level = level;
+  r.x = u32(x);
+  r.y = u32(y);
+  r.width = w;
+  r.height = h;
+  r.offset = u32(at);
+  r.row_texels = row_texels;
+  r.swap_red_blue = dest->view_swap_red_blue;
+  {  // each destination and level once (up to 256): what is read back, and when (the frame)
+    static std::vector<u64> seen;
+    if (seen.size() < 256 && std::find(seen.begin(), seen.end(), key) == seen.end()) {
+      seen.push_back(key);
+      RGPU_INFO("[renut] resolve readback of {:08X} (page {:05X}, {}x{} level {}): ({},{}) {}x{}, frame {} "
+                "(ncaa14_resolve_readback)", dest->guest_va, dest->base_page, dest->width, dest->height, level, x, y,
+                w, h, g_readback_frames);
+    }
   }
+  g_rect_readback_used[s.frame] = at + u64(row_texels) * 4u * h;
+  TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
+  const plume::RenderBox box(x, y, x + i32(w), y + i32(h));
+  s.command_list->copyTextureRegion(
+      plume::RenderTextureCopyLocation::PlacedFootprint(buffer, plume::RenderFormat::R8G8B8A8_UNORM, w, h, 1,
+                                                         row_texels, r.offset),
+      plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), src_level), 0, 0, 0, &box);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
-  g_bound.framebuffer = nullptr;  // the copies end any render pass
+  g_bound.framebuffer = nullptr;  // the copy ends any render pass
+  g_rect_readbacks[s.frame].push_back(r);
 }
-void CompleteLargeReadbacksLocked(uint32_t slot) {
-  std::vector<LargeReadback> &list = g_large_readbacks[slot];
+// In the list's order (the resolves'): a later rect over an earlier one lands last, as on the console.
+uint64_t g_rect_bytes_frame = 0;  // installed since the last frame's end (a fence's settle installs some early)
+uint64_t g_rect_fence_settles = 0;
+// frame_end: the slot's frame is done (its regular completion); false: a fence's settle (SettleReadbacksForFence).
+void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
+  std::vector<RectReadback> &list = g_rect_readbacks[slot];
+  for (const RectReadback &r : list)
+    g_rect_bytes_frame += u64(r.width) * r.height * 4u;
+  if (frame_end) {
+    ++g_readback_frames;
+    ++g_rect_frames_window;
+    const uint64_t bytes = g_rect_bytes_frame;
+    g_rect_bytes_frame = 0;
+    g_rect_bytes_total += bytes;
+    g_rect_bytes_window += bytes;
+    g_rect_bytes_frame_max = std::max(g_rect_bytes_frame_max, bytes);
+    g_rect_frames_with_readback += bytes ? 1 : 0;
+    static auto next_log = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    if (const auto now = std::chrono::steady_clock::now(); now >= next_log) {
+      next_log = now + std::chrono::seconds(10);
+      if (g_rect_bytes_window || g_rect_readbacks_done)
+        RGPU_INFO("[renut] resolve readback bytes: {:.2f} MB in the last 10 s ({} frames, {:.1f} KB a frame), the "
+                  "most in a frame {:.2f} MB; the game so far {:.2f} MB in {} rects over {} frames of {}; {} "
+                  "fence waits for them (ncaa14_resolve_readback)", double(g_rect_bytes_window) / 1048576.0, g_rect_frames_window,
+                  g_rect_frames_window ? double(g_rect_bytes_window) / 1024.0 / double(g_rect_frames_window) : 0.0,
+                  double(g_rect_bytes_frame_max) / 1048576.0, double(g_rect_bytes_total) / 1048576.0,
+                  g_rect_readbacks_done + list.size(), g_rect_frames_with_readback, g_readback_frames,
+                  g_rect_fence_settles);
+      g_rect_bytes_window = 0;
+      g_rect_frames_window = 0;
+    }
+  }
   if (list.empty())
     return;
-  plume::RenderBuffer *buffer = g_large_readback_buffer[slot];
-  const plume::RenderRange range(0, g_large_readback_used[slot]);
+  plume::RenderBuffer *buffer = g_rect_readback_buffer[slot];
+  const plume::RenderRange range(0, g_rect_readback_used[slot]);
   if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
-    for (const LargeReadback &r : list) {
+    for (const RectReadback &r : list) {
       TextureFetch fetch;
       std::copy(r.desc, r.desc + 6, fetch.dword);
       const u32 endian = (r.desc[1] >> 6) & 3u;
       const bool tiled = (r.desc[0] >> 31) != 0;
-      for (u32 l = 0; l < r.levels; ++l) {
-        const LargeReadbackLevel &lv = r.level[l];
-        const TextureLevelLayout layout = GetTextureLevelLayout(fetch, l);
-        if (!layout.page || !layout.pitch_texels)
-          continue;
-        u8 *guest = GuestPhysicalPtr<u8>((layout.page << 12) + layout.offset);
-        if (!guest)
-          continue;
-        const u32 ox = layout.in_tail ? layout.tail_x_blocks : 0u, oy = layout.in_tail ? layout.tail_y_blocks : 0u;
-        for (u32 y = 0; y < lv.height; ++y) {
-          const u8 *row = data + lv.offset + u64(y) * lv.row_texels * 4u;
-          for (u32 x = 0; x < lv.width; ++x) {
-            u32 v;
-            std::memcpy(&v, row + x * 4u, 4);
-            switch (endian) {
-            case 1: v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu); break;  // 8in16
-            case 2: v = __builtin_bswap32(v); break;                                // 8in32
-            case 3: v = (v << 16) | (v >> 16); break;                               // 16in32
-            default: break;
-            }
-            const u32 tx = x + ox, ty = y + oy;
-            const u32 at = tiled ? TiledOffset2D(tx, ty, layout.pitch_texels, 2) : (ty * layout.pitch_texels + tx) * 4u;
-            std::memcpy(guest + at, &v, 4);
+      const TextureLevelLayout layout = GetTextureLevelLayout(fetch, r.level);
+      u8 *guest = layout.page && layout.pitch_texels ? GuestPhysicalPtr<u8>((layout.page << 12) + layout.offset)
+                                                     : nullptr;
+      if (!guest)
+        continue;
+      const u32 ox = layout.in_tail ? layout.tail_x_blocks : 0u, oy = layout.in_tail ? layout.tail_y_blocks : 0u;
+      const u32 rows = layout.height ? layout.height : ~0u;
+      for (u32 y = 0; y < r.height; ++y) {
+        const u32 ty = r.y + y + oy;
+        if (ty >= rows)
+          break;
+        const u8 *row = data + r.offset + u64(y) * r.row_texels * 4u;
+        for (u32 x = 0; x < r.width; ++x) {
+          const u32 tx = r.x + x + ox;
+          if (tx >= layout.pitch_texels)
+            break;
+          u32 v;
+          std::memcpy(&v, row + x * 4u, 4);
+          if (r.swap_red_blue)
+            v = (v & 0xFF00FF00u) | ((v & 0xFFu) << 16) | ((v >> 16) & 0xFFu);
+          switch (endian) {
+          case 1: v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu); break;  // 8in16
+          case 2: v = __builtin_bswap32(v); break;                                // 8in32
+          case 3: v = (v << 16) | (v >> 16); break;                               // 16in32
+          default: break;
           }
+          const u32 at = tiled ? TiledOffset2D(tx, ty, layout.pitch_texels, 2) : (ty * layout.pitch_texels + tx) * 4u;
+          std::memcpy(guest + at, &v, 4);
         }
       }
-      if (g_large_readbacks_done++ < 8) {
+      if (g_rect_readbacks_done++ < 16 || (g_rect_readbacks_done & 0x3FF) == 0) {
         u32 first;
-        std::memcpy(&first, data + r.level[0].offset, 4);
-        RGPU_INFO("[renut] large resolve readback {}: {}x{}, {} levels, to guest page {:05X} ({}, endian {}), texel 0 "
-                  "{:08X} (ncaa14_resolve_readback_large)", g_large_readbacks_done, r.width, r.height, r.levels,
-                  r.base_page, tiled ? "tiled" : "linear", endian, first);
+        std::memcpy(&first, data + r.offset, 4);
+        RGPU_INFO("[renut] resolve readback {}: ({},{}) {}x{} level {} to guest page {:05X}+{:X} ({}{}, pitch {}, "
+                  "endian {}{}), texel 0 {:08X}; left out: {} screen-size, {} resolved every frame (ncaa14_resolve_readback)",
+                  g_rect_readbacks_done, r.x, r.y, r.width, r.height, r.level, layout.page, layout.offset,
+                  tiled ? "tiled" : "linear", layout.in_tail ? ", in the tail" : "", layout.pitch_texels, endian,
+                  r.swap_red_blue ? ", red-blue exchanged" : "", first,
+                  g_rect_readbacks_screen, g_rect_readbacks_streak);
       }
     }
     buffer->unmap();
   }
   list.clear();
-  g_large_readback_used[slot] = 0;
+  g_rect_readback_used[slot] = 0;
 }
 
 bool ReadbackDestination(const HostTexture *dest) {
@@ -20423,13 +20507,42 @@ bool ReadbackDestination(const HostTexture *dest) {
          dest->host_format == plume::RenderFormat::R32_FLOAT;
 }
 
-void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level) {
+// ncaa14-nx (2026-12-08, the bench players' flat blue): each resolve destination once (its first resolve), with what
+// the readbacks make of it, to find the ones whose memory the CPU reads.
+REXCVAR_DEFINE_BOOL(ncaa14_resolve_census, false, "Banjo/Renut",
+                    "ncaa14-nx diagnostic: log each resolve destination once (guest address, size, format, level, "
+                    "fetch words) and whether it is read back to guest memory")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+void ResolveCensus(const HostTexture *dest, uint32_t slice, uint32_t z, u32 level) {
+  static const bool on = REXCVAR_GET(ncaa14_resolve_census);
+  if (!on || !dest)
+    return;
+  static std::vector<u64> seen;
+  const u64 key = u64(dest->guest_va) << 32 | u64(dest->desc[0] & 0x7FFFFFFFu) ^ (u64(level) << 27);
+  if (seen.size() >= 512 || std::find(seen.begin(), seen.end(), key) != seen.end())
+    return;
+  seen.push_back(key);
+  const char *path = (!slice && !z && !level && SmallReadbackDestination(dest)) ? "small readback"
+                     : (!slice && !z && RectReadbackDestination(dest))          ? "rect readback"
+                     : (dest->width == 1 && dest->height == 1 &&
+                        dest->host_format == plume::RenderFormat::R32_FLOAT)    ? "1x1 readback"
+                                                                                : "host only";
+  RGPU_INFO("[census] resolve {}: {:08X} {}x{} {} levels, guest format {} host {}, level {} slice {} z {}, scale {}, "
+            "dim {} stacked {}, d0 {:08X} d1 {:08X} d2 {:08X} d5 {:08X}: {}", seen.size(), dest->guest_va, dest->width,
+            dest->height, dest->mip_levels, u32(dest->guest_format), int(dest->host_format), level, slice, z,
+            dest->scale.Factor(), int(dest->dimension), dest->stacked, dest->desc[0], dest->desc[1], dest->desc[2],
+            dest->desc[5], path);
+}
+
+void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level, i32 x, i32 y,
+                                u32 w, u32 h) {
+  ResolveCensus(dest, slice, z, level);
   if (!slice && !z && !level && SmallReadbackDestination(dest)) {  // ssasr-nx (2026-11-28)
     QueueSmallReadbackLocked(s, dest);
     return;
   }
-  if (!slice && !z && LargeReadbackDestination(dest)) {  // ncaa14-nx (2026-12-08): any level (all are copied)
-    QueueLargeReadbackLocked(s, dest);
+  if (!slice && !z && RectReadbackDestination(dest)) {  // ncaa14-nx (2026-12-08): any level, its rect
+    QueueRectReadbackLocked(s, dest, level, x, y, w, h);
     return;
   }
   if (!ReadbackDestination(dest) || !dest->texture || slice || z || level || !dest->base_page)
@@ -20498,7 +20611,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
 
 void CompleteResolveReadbacksLocked(uint32_t slot) {
   CompleteSmallReadbacksLocked(slot);  // ssasr-nx (2026-11-28)
-  CompleteLargeReadbacksLocked(slot);  // ncaa14-nx (2026-12-08)
+  CompleteRectReadbacksLocked(slot);  // ncaa14-nx (2026-12-08)
   std::vector<ResolveReadback> &list = g_resolve_readbacks[slot];
   if (list.empty())
     return;
@@ -20623,7 +20736,49 @@ void CompleteMemExportsLocked(uint32_t slot) {
   ++g_flush_serial;
 }
 
+// ncaa14-nx (2026-12-08, ncaa14_fence_waits_readbacks): see SettleReadbacksForFence. The readbacks pending in the
+// slots, oldest first (a later rect over an earlier one lands last), installed now: the current slot's after its open
+// list is submitted and played, an older one's after its fence.
+bool SettleRectReadbacksLocked(VideoState &s) {
+  bool any = false;
+  for (u32 k = 1; k <= kFramesInFlight; ++k) {
+    const u32 slot = (s.frame + k) % kFramesInFlight;
+    if (g_rect_readbacks[slot].empty())
+      continue;
+    if (slot == s.frame)
+      SubmitAndWaitLocked(s);
+    else
+      WaitSlotLocked(s, slot);
+    CompleteRectReadbacksLocked(slot, false);
+    any = true;
+  }
+  if (any)
+    ++g_rect_fence_settles;
+  return any;
+}
 } // namespace detail
+
+// ncaa14-nx (2026-12-08, ncaa14_fence_waits_readbacks; the jersey numbers): a D3D fence tells the game its GPU work is
+// done, and NCAA's CPU then reads what it resolved (it makes each uniform's DXT textures from the composites' memory).
+// Renut completes a fence once the render thread has recorded the work before it, and a resolve's readback landed only
+// when its frame's GPU work was done, a frame or two later: the CPU compressed what the memory held before, the previous
+// composite or part of it (Mississippi State's maroon numbers white, half a 7, faint names). On the render thread,
+// before a fence completes (backend/render_thread.cpp QueueFenceCompletion), as port 170 does for memexports: every
+// pending resolve readback (ncaa14_resolve_readback) is installed first (a submit and a GPU wait, only while some are
+// pending: the game's start, a camera cut's new crowd pieces). The SDK's NCAA PC port did the same in Xenia's command
+// processor (rexglue-sdk 3dcc18b: a guest fence write after a resolve deferred until its readback is installed).
+REXCVAR_DEFINE_BOOL(ncaa14_fence_waits_readbacks, true, "Banjo/Renut",
+                    "ncaa14-nx: a D3D fence completes only after the resolve readbacks queued before it are in guest "
+                    "memory (a GPU wait while some are pending), as on the console, where the CPU reads them once "
+                    "the fence has passed (NCAA's uniform numbers). false: they land a frame or two later")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+void SettleReadbacksForFence() {
+  static const bool on = REXCVAR_GET(ncaa14_fence_waits_readbacks);
+  if (!on)
+    return;
+  std::lock_guard lock(State().mutex);
+  detail::SettleRectReadbacksLocked(State());
+}
 
 // banjo-nx (2026-10-26, banjo_renut_diag_unleashed_census): see draw.h.
 bool UnleashedCensusOn() {
@@ -25237,7 +25392,59 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
                       surface->width, surface->height, exp_bias, exp_scale,
                       grid_alias || biased_slot != kInvalidDescriptor ? "" : ": not drawable here, copied without it");
         }
-        if (fused_drawn) {
+        static const bool resolve_levels = REXCVAR_QUERY(bool, ncaa14_resolve_levels);
+        if (resolve_levels && dest_level != 0) {
+          // ncaa14-nx (2026-12-08, ncaa14_resolve_levels): into the destination's level dest_level (copied; a
+          // multisampled target through its single-level staging image), never into level 0: before, every path below
+          // wrote level 0 at the level's coordinates, over its top-left corner (NCAA's crowd textures, every frame: the
+          // stands' flicker). A level the destination lacks, or a format a copy cannot take, is left out (counted).
+          static uint64_t level_copies = 0, level_dropped = 0;
+          bool done = false;
+          if (dest_level < dest->mip_levels && dest->host_format == surface->format && !grid_alias) {
+            const plume::RenderBox box(rect.left, rect.top, rect.right, rect.bottom);
+            if (!multisampled) {
+              TransitionSurfaceLocked(surface, plume::RenderTextureLayout::COPY_SOURCE);
+              TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_DEST);
+              cmd->copyTextureRegion(
+                  plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), dest_level, slice),
+                  plume::RenderTextureCopyLocation::Subresource(surface->texture.get()), host_x, host_y, z, &box);
+              done = true;
+            } else if (HostTexture *staging = ResolveStagingLocked(dest)) {  // multisampled
+              TransitionSurfaceLocked(surface, plume::RenderTextureLayout::RESOLVE_SOURCE);
+              TransitionTextureLocked(staging, plume::RenderTextureLayout::RESOLVE_DEST);
+              cmd->resolveTextureRegion(staging->texture.get(), host_x, host_y, surface->texture.get(), &rect);
+              TransitionTextureLocked(staging, plume::RenderTextureLayout::COPY_SOURCE);
+              TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_DEST);
+              const plume::RenderBox sbox(dest_rect.left, dest_rect.top, dest_rect.right, dest_rect.bottom);
+              cmd->copyTextureRegion(
+                  plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), dest_level, slice),
+                  plume::RenderTextureCopyLocation::Subresource(staging->texture.get()), host_x, host_y, z, &sbox);
+              done = true;
+            }
+          } else if (dest_level < dest->mip_levels && dest->host_format != surface->format && !multisampled &&
+                     !grid_alias) {
+            // A destination kept in another format (ResolveTarget): drawn converting into the staging image of the
+            // destination's format, then copied into the level.
+            if (HostTexture *staging = ResolveStagingLocked(dest);
+                staging && DrawResolveCopy(surface, staging, rect, host_x, host_y, true)) {
+              TransitionTextureLocked(staging, plume::RenderTextureLayout::COPY_SOURCE);
+              TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_DEST);
+              const plume::RenderBox sbox(dest_rect.left, dest_rect.top, dest_rect.right, dest_rect.bottom);
+              cmd->copyTextureRegion(
+                  plume::RenderTextureCopyLocation::Subresource(dest->texture.get(), dest_level, slice),
+                  plume::RenderTextureCopyLocation::Subresource(staging->texture.get()), host_x, host_y, z, &sbox);
+              done = true;
+            }
+          }
+          if (done)  // ncaa14-nx (ncaa14_resolve_levels_from_memory): a resolve's, not taken from guest memory
+            dest->levels_resolved |= 1u << (dest_level & 31u);
+          ++(done ? level_copies : level_dropped);
+          if (((done ? level_copies : level_dropped) & ((done ? level_copies : level_dropped) - 1)) == 0)
+            RGPU_INFO("[renut] resolve into {:08X} level {} of {} ({}x{}, format {} / {}{}): {} ({} copied, {} left out "
+                      "so far; ncaa14_resolve_levels)", dest_texture_va, dest_level, dest->mip_levels, dest->width,
+                      dest->height, int(dest->host_format), int(surface->format), multisampled ? ", multisampled" : "",
+                      done ? "copied into the level" : "left out", level_copies, level_dropped);
+        } else if (fused_drawn) {
           // gears-nx (2026-11-20, gears_fused_fp10_resolve; port 507): 7e3 encoded straight into dest.
         } else if (grid_alias && DrawSampleGridResolveLocked(grid_alias, dest, rect, host_x, host_y, grid_x, 2u, exp_scale)) {
           static uint32_t logged = 0;
@@ -25424,7 +25631,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
             BumpTexturePage(dest->base_page);
           }
         }
-        detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level);  // sasrt-nx (2026-10-30)
+        detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level, dest_x, dest_y, u32(src.x2 - src.x1),
+                                           u32(src.y2 - src.y1));  // sasrt-nx (2026-10-30); ncaa14-nx: the rect
         if (dest->extra_levels && LazyResolveMipsOn()) {
           // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read
           // (FlushResolveMipsLocked), or before level 0 is written another way. Every way a draw takes a texture's words

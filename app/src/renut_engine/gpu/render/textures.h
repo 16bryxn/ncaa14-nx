@@ -133,6 +133,13 @@ struct HostTexture {
   bool zero_levels = false;
   uint64_t zero_hash = 0;
   uint64_t zero_check_frame = 0;
+  // ncaa14-nx (2026-12-08, ncaa14_resolve_levels_from_memory; the jersey numbers): a multi-level resolve destination's
+  // levels a resolve wrote (bit n: level n, draw.cpp's colour resolve). The others are the CPU's, in guest memory:
+  // taken from there when it is sampled (FillUnresolvedLevelsLocked), again whenever their bytes change (levels_hash,
+  // checked once a frame: levels_frame).
+  uint32_t levels_resolved = 0;
+  uint64_t levels_hash = 0;
+  uint64_t levels_frame = ~0ull;
 
   // Depth resolve destinations: the guest words the resolve wrote (see
   // shaders/host/depth_resolve.hlsli) and the framebuffer over both targets.

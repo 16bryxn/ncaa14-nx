@@ -303,3 +303,23 @@ data), which the PC Renut build compiles.
   toss, **kickoff and plays from scrimmage** (1st quarter 5:00 to 4:28), 0 memory failures, 0 dropped draws.
 - The field is black: docs/findings.md 7 (the field built on the GPU, resolved, then compressed by the CPU; Renut does
   not write resolves back). Asked the user before building a readback path (the session prompt's rule).
+
+### The picture glitches (2026-12-08 03:30-06:00)
+
+- The user chose readback for the field. In order (docs/findings.md 7-12):
+  - The rect readback of 2D 8_8_8_8 resolves into guest memory: field, turf, players' composites. Red/blue exchanged
+    as the view does (Alabama was purple), screen-size and 60-frame-streak destinations left out. The first rule
+    tried (repeats in two frames) dropped number pieces, and the second (any target a draw sampled) made Auburn
+    crimson: both replaced by the streak rule.
+  - Level resolves into level n, not level 0's corner (the crowd's flicker), with plume Vulkan's level-0 attachment
+    view.
+  - Fence-ordered readback (SettleReadbacksForFence).
+  - The jersey numbers: XenosRecomp's missing getGradients (findings 10). Found by RenderDoc pixel debugging
+    (scratchpad rdc_dbg.py: DebugPixel / ContinueDebug, every variable's last value; the DXIL names match the
+    disassembly from rdc_ps.py).
+  - The CPU-made levels of multi-level targets from guest memory (findings 11).
+- The user confirmed: the field, the turf, the bench players, the crowd, the stadium colours.
+- Ruled out for the stadium colours: the exponent adjust (applied already; only the log line was stale, findings 12).
+- Runs: rb1-rb3, fl1, lv1, lv2, fw1, dg1, lf1 (out/pc_runs). Captures rdc7-rdc10 (app/out/pc/capturas/rdc; game data,
+  never committed).
+- Builds: build_pc_19-26. None reran codegen or post_codegen. build_pc_26 rebuilt XenosRecomp and the shader cache.

@@ -49,6 +49,17 @@
 // docs/deko3d-renderer-usf4.md section 6, measured on the console: 11.3 GB hashed every 10 s down to 0.7 GB, the render
 // thread 6.4 -> 2.8 ms a frame). On by default at the user's word (2026-12-01: "try and make most of them on by
 // default please"). See RefreshLinearLocked.
+// ncaa14-nx (2026-12-08): see Create.
+REXCVAR_DEFINE_BOOL(ncaa14_resolve_levels, true, "Banjo/Renut",
+                    "ncaa14-nx: a 2D colour resolve destination at 1x has its guest levels, and a resolve into level n "
+                    "is copied into level n (NCAA's crowd textures; before, it landed in level 0's corner and the "
+                    "stands flickered). false: one level, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(ncaa14_resolve_levels_from_memory, true, "Banjo/Renut",
+                    "ncaa14-nx: a multi-level resolve destination's levels no resolve wrote (the game makes them on "
+                    "the CPU: NCAA's jersey number mask) are taken from guest memory when it is sampled, and again when "
+                    "those bytes change. false: left as the target was made (black; the numbers faded)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(renut_static_linear_textures, true, "Renut",
                     "A linear (CPU-written) texture whose whole guest data hashed the same at 60 checks in a row is "
                     "checked by its sampled hash (its ends and eight spans) each frame and by its whole hash every "
@@ -1065,6 +1076,111 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
   return true;
 }
 
+// ncaa14-nx (2026-12-08, ncaa14_resolve_levels_from_memory; the jersey numbers): the levels of a multi-level 2D
+// 8_8_8_8 resolve destination at 1x that no resolve wrote (HostTexture::levels_resolved), from guest memory. NCAA
+// resolves its jersey number mask (512x512, five levels) into level 0 only and makes the smaller levels on the CPU from
+// the read-back level 0 (ncaa14_resolve_readback); the target's own levels stayed as made (zeros), and a number sampled
+// below full size faded toward nothing. The texels as the readback writes them, undone: the fetch's endian swap, then
+// red and blue exchanged where the target's view exchanges them. Checked once a frame (a hash of the levels' bytes).
+static uint64_t g_levels_filled = 0, g_levels_checked = 0, g_levels_zero = 0;
+void FillUnresolvedLevelsLocked(HostTexture &t) {
+  static const bool on = REXCVAR_GET(ncaa14_resolve_levels_from_memory);
+  if (!on || !t.render_target || !t.texture || t.mip_levels < 2 || t.dimension != TextureDimension::Tex2D ||
+      t.stacked || t.words || t.scale.Factor() != 1.0f || t.guest_format != GpuTextureFormat::Fmt8_8_8_8 ||
+      t.host_format != plume::RenderFormat::R8G8B8A8_UNORM || t.mip_levels > 16)
+    return;
+  const u32 missing = ((1u << t.mip_levels) - 1u) & ~1u & ~t.levels_resolved;
+  if (!missing || t.levels_frame == g_frame)
+    return;
+  t.levels_frame = g_frame;
+  ++g_levels_checked;
+  TextureFetch fetch;
+  std::copy(t.desc, t.desc + 6, fetch.dword);
+  const u32 endian = (t.desc[1] >> 6) & 3u;
+  const bool tiled = (t.desc[0] >> 31) != 0;
+  struct Level {
+    u32 level;
+    TextureLevelLayout layout;
+    const u8 *guest;
+    size_t bytes;
+  };
+  Level levels[16];
+  u32 count = 0;
+  uint64_t hash = 0;
+  bool any = false;
+  for (u32 level = 1; level < t.mip_levels; ++level) {
+    if (!(missing & (1u << level)))
+      continue;
+    const TextureLevelLayout layout = GetTextureLevelLayout(fetch, level);
+    if (!layout.page || !layout.pitch_texels || !layout.height)
+      continue;
+    const u8 *guest = GuestPhysicalPtr<const u8>((layout.page << 12) + layout.offset);
+    if (!guest)
+      continue;
+    const size_t bytes = size_t(layout.pitch_texels) * layout.height * 4u;
+    hash = XXH3_64bits_withSeed(guest, bytes, hash);
+    any = any || !GuestLevelZero(guest, bytes);
+    levels[count++] = {level, layout, guest, bytes};
+  }
+  if (!count || hash == t.levels_hash)
+    return;
+  t.levels_hash = hash;
+  if (!any) {  // nothing there yet: left as it is (its zeros), looked at again next frame
+    ++g_levels_zero;
+    t.levels_hash = 0;
+    return;
+  }
+  auto &s = State();
+  plume::RenderCommandList *cmd = s.command_list;
+  if (!cmd)
+    return;
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::COPY_DEST);
+  for (u32 i = 0; i < count; ++i) {
+    const Level &l = levels[i];
+    const u32 w = std::max(1u, t.width >> l.level), h = std::max(1u, t.height >> l.level);
+    const u32 row_texels = (w + 63u) & ~63u;  // 256-byte rows
+    UploadAllocation staging = s.uploads[s.frame].Allocate(uint64_t(row_texels) * 4u * h, 512);
+    if (!staging)
+      break;
+    auto *dst = static_cast<u8 *>(staging.cpu);
+    const u32 ox = l.layout.in_tail ? l.layout.tail_x_blocks : 0u, oy = l.layout.in_tail ? l.layout.tail_y_blocks : 0u;
+    for (u32 y = 0; y < h; ++y) {
+      const u32 ty = y + oy;
+      u8 *row = dst + size_t(y) * row_texels * 4u;
+      for (u32 x = 0; x < w; ++x) {
+        const u32 tx = x + ox;
+        u32 v = 0;
+        if (ty < l.layout.height && tx < l.layout.pitch_texels) {
+          const u32 at = tiled ? TiledOffset2D(tx, ty, l.layout.pitch_texels, 2) : (ty * l.layout.pitch_texels + tx) * 4u;
+          if (at + 4u <= l.bytes)
+            std::memcpy(&v, l.guest + at, 4);
+        }
+        switch (endian) {
+        case 1: v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu); break;  // 8in16
+        case 2: v = __builtin_bswap32(v); break;                                // 8in32
+        case 3: v = (v << 16) | (v >> 16); break;                               // 16in32
+        default: break;
+        }
+        if (t.view_swap_red_blue)
+          v = (v & 0xFF00FF00u) | ((v & 0xFFu) << 16) | ((v >> 16) & 0xFFu);
+        std::memcpy(row + x * 4u, &v, 4);
+      }
+    }
+    cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(t.texture.get(), l.level),
+                           plume::RenderTextureCopyLocation::PlacedFootprint(staging.ref.ref,
+                                                                             plume::RenderFormat::R8G8B8A8_UNORM, w, h,
+                                                                             1, row_texels, staging.ref.offset),
+                           0, 0, 0, nullptr);
+    ++g_levels_filled;
+  }
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::SHADER_READ);
+  static uint64_t logged = 0;
+  if (const uint64_t n = ++logged; n <= 16 || (n & (n - 1)) == 0)
+    RGPU_INFO("[renut] levels of resolve destination {:08X} ({}x{}, {} levels, resolved {:X}) taken from guest memory: "
+              "{} levels filled so far, {} checks, {} found all zero (ncaa14_resolve_levels_from_memory)", t.guest_va,
+              t.width, t.height, t.mip_levels, t.levels_resolved, g_levels_filled, g_levels_checked, g_levels_zero);
+}
+
 // The host levels a scaled resolve destination gets (HostTexture::extra_levels):
 // down to a texel of at least the guest's.
 uint32_t ExtraLevels(RenderScale scale) {
@@ -1158,6 +1274,14 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
   if (IsDeko3D() && !render_target && fetch.Dimension() == TextureDimension::Tex3D && t.mip_levels == 1 &&
       t.depth >= 2 && banjo::renut_gpu::Deko3DVolumeAsArrayOn())
     t.stacked = true;
+  // ncaa14-nx (2026-12-08, ncaa14_resolve_levels; the crowd's flicker): a 2D resolve destination at 1x has its fetch's
+  // levels, which the game's resolves into a level fill (draw.cpp's colour resolve copies a level's resolve into it).
+  // Before it had one level, and a resolve into level n landed in level 0's top-left corner: NCAA's crowd textures
+  // (2048x256 and 512x512, levels 0-3 and 0-4, resolved every frame) had their own smaller levels over a corner of
+  // the image every frame, and the stands changed colour from frame to frame.
+  if (render_target && t.extra_levels == 0 && t.dimension == TextureDimension::Tex2D && !t.stacked &&
+      scale.Factor() == 1.0f && REXCVAR_GET(ncaa14_resolve_levels))
+    t.mip_levels = std::max(1u, std::min(fetch.MaxMipLevel() + 1, size_levels));
   switch (t.dimension) {
   case TextureDimension::Tex3D:
     if (t.stacked) {
@@ -1220,8 +1344,11 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
     t.pool_desc = desc;
     t.pool_texture = t.texture.get();
   }
+  // ncaa14-nx (2026-12-08): its guest address, format and fetch words 0 and 5 (pitch, tiling; the mips' page) in the
+  // name, for captures (RenderDoc's resource list).
   if (!pooled)
-    t.texture->setName("renut texture");
+    t.texture->setName(fmt::format("renut texture {:08X} fmt {} {}x{} d0 {:08X} d5 {:08X}", t.guest_va,
+                                   uint32_t(t.guest_format), t.width, t.height, fetch.dword[0], fetch.dword[5]));
 
   view_desc.mipLevels = t.mip_levels;
   view_desc.componentMapping = SwizzleMapping(fetch.Swizzle(), swap_red_blue, format);
@@ -2728,6 +2855,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       DepthResolveReadLocked(*resolved, 1);        // vivapinata-nx (2026-11-12, vivapinata_depth_resolve_skip_unread)
     }
     FlushResolveMipsLocked(*resolved);  // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips)
+    FillUnresolvedLevelsLocked(*resolved);  // ncaa14-nx (2026-12-08, ncaa14_resolve_levels_from_memory)
     TransitionTextureLocked(resolved, plume::RenderTextureLayout::SHADER_READ);
     if (fx) {
       fx->transition[0] = resolved;
@@ -2870,6 +2998,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
   if (!t.texture)
     return binding;
   t.used_frame = g_frame;
+  if (t.gpu_written)
+    FillUnresolvedLevelsLocked(t);  // ncaa14-nx (2026-12-08, ncaa14_resolve_levels_from_memory)
 
   if (depth_source && !t.gpu_written) {
     // banjo-nx (banjo_gpu_depth_words_view, package 28): the resolve's words themselves, not a copy.

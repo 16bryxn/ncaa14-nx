@@ -165,8 +165,9 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 7. The field texture is built on the GPU, resolved, then compressed by the CPU: Renut never writes it back
 
-- **Tag:** RENUT (resolve readback), NCAA-ONLY (the field). **Status:** open. Waiting for the user's decision before
-  any new readback path, as the session prompt asks.
+- **Tag:** RENUT (resolve readback), NCAA-ONLY (the field). **Status:** fixed (the user chose readback). The first
+  version, whole-texture copies of level 0, is commit 8c33f00e; the rect readback below is in the 2026-12-08 night
+  commit (see finding 8 onward).
 - **What:**
   - At the start of a game, NCAA renders the field into a 1024x2048 k_8_8_8_8 target (A69E1470). It resolves that
     into texture B5CF3830, with mip levels 1-3 by rects, plus a 1024x256 surface (A6ABA030) at (1024,0).
@@ -182,3 +183,94 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     output 0,0,0). Its textures include BC1 1024x2048, BC1 512x512 and BC3 256x512, all exactly 0 (min = max = 0),
     with no writes in the capture.
   - fieldtrace1 (`banjo_renut_diag_resolve_trace`): the resolve chain above, once per game.
+- **Fix (app code, `render/draw.cpp`, `ncaa14_resolve_readback`, on):**
+  - Every resolve into a 2D k_8_8_8_8 destination at 1x has its own rect copied to a readback buffer (48 MB a frame
+    slot), any level. When the slot completes, the rect is written into the guest level's layout: tiled offsets,
+    the packed tail and the fetch's endian swap.
+  - Red and blue are exchanged back where the destination's view exchanges them (`view_swap_red_blue`). Without
+    that, Alabama's crimson came out purple.
+  - Left out: screen-derived sizes (1280x720 and its halvings), and a destination resolved in each of the last 60
+    frames (the GPU's own every-frame targets, like the crowd's, about 1 MB a frame). The CPU reads neither.
+  - Cost, logged every 10 s ("resolve readback bytes"):
+    - Run lf1: about 82 MB while a game loads, the most in one frame 18.9 MB.
+    - In play, bursts as players' composites are made again (158 MB in one 10 s window, 287 KB a frame on average).
+    - 1.16 GB over the first 16,000 frames. Worth measuring on the Switch.
+- **Verified:** the user confirmed the field, the turf, the bench players and the stadium (2026-12-08).
+
+## 8. A resolve into level n landed in level 0's top-left corner: the crowd flickered
+
+- **Tag:** RENUT (any game that resolves into a destination's smaller levels). **Status:** fixed (`ncaa14_resolve_levels`,
+  on; 2026-12-08 night commit).
+- **What:**
+  - A colour resolve destination got one host level, and every resolve path wrote at the level's coordinates into
+    level 0.
+  - NCAA resolves its crowd textures every frame: 2048x256 with levels 0-3, and 512x512 with levels 0-4. Each
+    smaller level overwrote level 0's corner, so the stands changed colour from frame to frame.
+- **Fix:**
+  - `textures.cpp` Create: a 2D destination at 1x gets its fetch's levels.
+  - `draw.cpp`'s colour resolve copies a level-n resolve into level n: directly when single-sampled, through the
+    staging image when multisampled, and converting through the staging image when the destination keeps another
+    format.
+  - plume's Vulkan framebuffer takes a level-0 view of a multi-level colour attachment (`plume_vulkan.cpp`
+    `colorLevelViews`). Before, the attachment's view covered every level, which Vulkan rejects. deko3d already uses
+    mipLevelOffset.
+- **Left:** a level resolve into a destination kept in a float host format (64x64 and 256x256, guest format 11 /
+  host 20) is still left out and counted. The converting copy does not take those yet.
+- **Verified:** the user: "the crowd looks good now".
+
+## 9. A fence completes once the render thread has recorded the work, not once the GPU ran it
+
+- **Tag:** RENUT, SDK (mirrors rexglue-sdk 3dcc18b, "resolve readback exact and fence-ordered", which defers guest
+  fence writes in Xenia). **Status:** fixed (`ncaa14_fence_waits_readbacks`, on; 2026-12-08 night commit).
+- **What:**
+  - Renut's QueueFenceCompletion completed a guest fence when the render thread reached it.
+  - A CPU waiting on that fence, to compress the resolved memory, could read it before the host GPU had copied the
+    rect back.
+- **Fix:** `SettleReadbacksForFence` (`draw.cpp`), called from `render_thread.cpp` after SettleExportsForFence. Before
+  the fence completes, any pending rect readbacks are submitted, waited for and written into guest memory.
+  - Run fw1: 1,320 such waits in a game.
+- **Note:** it did not change the jersey numbers (finding 10 was their cause), but it orders the readback the way the
+  console does.
+
+## 10. XenosRecomp did not translate getGradients: its destination kept its old value
+
+- **Tag:** RENUT (XenosRecomp; any game whose shaders use getGradients), XDK-21250 (the shader compiler emits it for
+  ddx/ddy pairs). **Status:** fixed (`shader_recompiler.cpp`; `RENUT_RECOMP_GRADIENTS=0` in the translator's
+  environment leaves it out as before; 2026-12-08 night commit). The shader cache is made again; codegen is not rerun.
+- **What:**
+  - ShaderRecompiler::recompile(TextureFetchInstruction) returned early for every fetch opcode except tfetch,
+    getWeights and getCompTexLOD. getGradients wrote nothing, so its destination kept what the register held.
+  - NCAA's jersey shader (hash 07e2a9512a74fdd0) takes the number's alpha times 1 - sat(|gradient| sum): a fade with
+    screen-space size. On the 360 that is near 1 close up. Here the register held the atlas UVs, (0.347, 0.333) at a
+    pixel of a "5", so the alpha was 0.32.
+- **Symptom:**
+  - Jersey numbers faint for most teams.
+  - Digits near the atlas's top-left (0, 1) looked crisp: Alabama's "10".
+  - Digits further in looked faded, and the lower-right parts of a digit faded most ("unfinished" numbers).
+- **Found / verified:** D3D12 capture rdc10_coin, RenderDoc pixel debugging of event 912 at (463,335): `_2434` =
+  sat(|_2265| + |_2267|) = 0.68, and `_2265` / `_2267` are the atlas fetch's UVs.
+- **Fix:** getGradients writes (ddx_coarse(s.x), ddy_coarse(s.x), ddx_coarse(s.y), ddy_coarse(s.y)), as Xenia's DXBC
+  and SPIR-V translators do, and zeros in a vertex shader. setGradientsH/V (register gradients) are still not
+  translated.
+
+## 11. A multi-level resolve destination's levels the CPU writes stayed black
+
+- **Tag:** RENUT. **Status:** fixed (`ncaa14_resolve_levels_from_memory`, on; 2026-12-08 night commit).
+- **What:**
+  - With finding 8, a destination has its guest levels, but only the levels a resolve wrote have content.
+  - NCAA's 512x512 jersey number mask is resolved into level 0 only. Its levels 1-4 were zeros in captures rdc9 and
+    rdc10; on the console they are whatever guest memory holds.
+- **Fix:** `HostTexture::levels_resolved` marks each level a resolve wrote. When the texture is sampled,
+  `FillUnresolvedLevelsLocked` (`textures.cpp`) fills the others from guest memory, at most once a frame and only when
+  a hash of their bytes changed. The texels come untiled, with the fetch's endian swap and red/blue as in the view.
+- **Note:** the mask is sampled with a -10 LOD bias, so this was not the numbers' cause (finding 10). It makes those
+  levels the console's.
+
+## 12. The "exponent adjust ... which Renut does not apply" line was stale
+
+- **Tag:** RENUT (tooling). **Status:** fixed (2026-12-08 night commit).
+- **What:** `sasrt_renut_texture_exp_adjust` (on by default) applies the fetch's exponent adjust: draw.cpp puts dword 3
+  bits 13-18 into the texture index's bits 20-25. The 10 s line still said Renut ignores it. It now says whether it
+  is applied, at info level.
+- **Note:** rexglue-sdk 3dcc18b fixed the same field for Xenia's SPIR-V translator (word 3, not word 4). Renut already
+  reads word 3.

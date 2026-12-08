@@ -816,6 +816,57 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
 #endif
 
+#ifdef RENUT_RECOMP
+    // ncaa14-nx (2026-12-08, the jersey numbers): getGradients writes the screen-space gradients of its source's two
+    // components, (ddx(s.x), ddy(s.x), ddx(s.y), ddy(s.y)), coarse, as Xenia's translators do (dxbc_translator_fetch.cpp,
+    // spirv_translator_fetch.cpp); zeros in a vertex shader. Before, it was not translated and its destination kept what
+    // the register held: NCAA's jersey shader fades a number by 1 - sat(|gradient| sum), and took its atlas UVs instead
+    // (numbers faint, more so for digits further into the atlas, parts of digits missing). RENUT_RECOMP_GRADIENTS=0 in the
+    // translator's environment leaves it out, as before.
+    static const bool gradients = [] { const char* v = std::getenv("RENUT_RECOMP_GRADIENTS"); return !(v && v[0] == '0'); }();
+    if (instr.opcode == FetchOpcode::GetTextureGradients && gradients)
+    {
+        if (instr.isPredicated)
+        {
+            indent();
+            println("if ({}p0)", instr.predCondition ? "" : "!");
+        }
+        indent();
+        out += "{\n";
+        ++indentation;
+        indent();
+        print("float2 gradSrc = r{}.", instr.srcRegister);
+        for (size_t i = 0; i < 2; i++)
+            out += SWIZZLES[((instr.srcSwizzle >> (i * 2))) & 0x3];
+        out += ";\n";
+        indent();
+        if (isPixelShader)
+            out += "float4 grad = float4(ddx_coarse(gradSrc.x), ddy_coarse(gradSrc.x), ddx_coarse(gradSrc.y), ddy_coarse(gradSrc.y));\n";
+        else
+            out += "float4 grad = float4(0.0, 0.0, 0.0, 0.0);\n";
+        bool any = false;
+        for (size_t i = 0; i < 4; i++)
+        {
+            const auto swizzle = getDestSwizzle(instr.dstSwizzle, i);
+            any = any || (swizzle >= FetchDestinationSwizzle::X && swizzle <= FetchDestinationSwizzle::W);
+        }
+        if (any)
+        {
+            indent();
+            print("r{}.", instr.dstRegister);
+            printDstSwizzle(instr.dstSwizzle, false);
+            out += " = grad.";
+            printDstSwizzle(instr.dstSwizzle, true);
+            out += ";\n";
+        }
+        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+        --indentation;
+        indent();
+        out += "}\n";
+        return;
+    }
+#endif
+
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights
 #ifdef RENUT_RECOMP
         && !(instr.opcode == FetchOpcode::GetTextureComputedLod && isPixelShader)

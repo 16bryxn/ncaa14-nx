@@ -3074,6 +3074,17 @@ namespace plume {
                 colorAttachment = static_cast<const VulkanTexture *>(desc.colorAttachments[i]);
                 colorAttachmentImageView = colorAttachment->imageView;
                 colorAttachmentFormat = colorAttachment->desc.format;
+                // ncaa14-nx (2026-12-08): the texture's own view spans its levels; an attachment's must be one level
+                // (a resolve destination with the guest's levels, Renut's ncaa14_resolve_levels): level 0.
+                if (colorAttachment->desc.mipLevels > 1) {
+                    RenderTextureViewDesc levelDesc;
+                    levelDesc.format = colorAttachment->desc.format;
+                    levelDesc.dimension = RenderTextureDimensionToView(colorAttachment->desc.dimension);
+                    levelDesc.mipLevels = 1;
+                    levelDesc.mipSlice = 0;
+                    colorLevelViews.emplace_back(std::make_unique<VulkanTextureView>(colorAttachment, levelDesc));
+                    colorAttachmentImageView = colorLevelViews.back()->vk;
+                }
             }
             assert((colorAttachment->desc.flags & RenderTextureFlag::RENDER_TARGET) && "Color attachment must be a render target.");
             colorAttachments.emplace_back(colorAttachment);
