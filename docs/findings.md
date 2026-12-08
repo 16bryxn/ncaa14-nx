@@ -132,7 +132,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 - **Tag:** RENUT (any game that records on its own device and loads per-mesh constants into the title ring before
   RunCommandBuffer), XDK-21250 (the GPU-owned-constant pattern), NCAA-ONLY (the switch). **Status:** fixed, verified
-  (out/pc_runs/owned1); the commit follows this entry.
+  (out/pc_runs/owned1), commit 930828ee.
 - **What:**
   - NCAA records each mesh's draws once, on a no-hardware device (A64C0000), with inherit tags 0.
   - Each frame, per mesh, it loads the mesh's matrices with the slot layer (finding 3) into the title device and runs
@@ -162,3 +162,23 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - Keeping the float pending words as they were before Begin: no change either.
 - **Limit:** a recording made before the engine's first slot load still claims every group. That happened once in
   owned1, at boot (probably a front-end buffer). Seeding the owned set from the slot table at boot would close it.
+
+## 7. The field texture is built on the GPU, resolved, then compressed by the CPU: Renut never writes it back
+
+- **Tag:** RENUT (resolve readback), NCAA-ONLY (the field). **Status:** open. Waiting for the user's decision before
+  any new readback path, as the session prompt asks.
+- **What:**
+  - At the start of a game, NCAA renders the field into a 1024x2048 k_8_8_8_8 target (A69E1470). It resolves that
+    into texture B5CF3830, with mip levels 1-3 by rects, plus a 1024x256 surface (A6ABA030) at (1024,0).
+  - The field draw samples a 1024x2048 **BC1** texture, not that 8888 one. Something between the resolve and the draw
+    makes the DXT1 copy, presumably the CPU reading the resolved memory and compressing it (to confirm: the
+    compressor's address).
+  - Renut keeps resolve results on the host GPU and does not write them back to guest memory (only
+    `sasrt_renut_resolve_readback`'s 1x1 float textures). So the CPU compresses zeros.
+- **Symptom:** the playing field is black in a game (the crowd, players, posts, sky and HUD draw), in every exhibition
+  so far.
+- **Found / verified:**
+  - D3D12 capture rdc5 (gameplay, 215 s): a field pixel's history ends at event 14055 (189 indices, pixel shader
+    output 0,0,0). Its textures include BC1 1024x2048, BC1 512x512 and BC3 256x512, all exactly 0 (min = max = 0),
+    with no writes in the capture.
+  - fieldtrace1 (`banjo_renut_diag_resolve_trace`): the resolve chain above, once per game.

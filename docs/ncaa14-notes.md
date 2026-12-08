@@ -295,3 +295,11 @@ data), which the PC Renut build compiles.
 - The run script failed to move inherit1's screenshots out of app/out/pc/capturas (moved by hand by timestamp).
 - Seen in passing: "1304 texture binds with a fetch exponent adjust ... which Renut does not apply" (a picture
   question for later).
+
+### Exhibition: kickoff on PC (2026-12-08 03:10-03:30)
+
+- Route: `26:START,60:A,66:RIGHT,70:A,85:A,...` (Play Now, Exhibition, LSU at Alabama, then random teams; time and
+  weather "system clock"). exh1 / exh2: team select, game settings, loading, tunnel cutscene, the pregame show, coin
+  toss, **kickoff and plays from scrimmage** (1st quarter 5:00 to 4:28), 0 memory failures, 0 dropped draws.
+- The field is black: docs/findings.md 7 (the field built on the GPU, resolved, then compressed by the CPU; Renut does
+  not write resolves back). Asked the user before building a readback path (the session prompt's rule).
