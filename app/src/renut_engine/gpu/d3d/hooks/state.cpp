@@ -1022,6 +1022,10 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_8263ED90, D3DDevice_EndIndexedVertices_hook);  // 
 // before), then the same registers are written into the device it chose and their groups marked pending.
 // The slot table: *(0x83E92824) + slot * 16: +4 the first register, +12 bit 0 vertex, bit 1 pixel. The device: the
 // object at *(0x83E927A0), its +16 when +188 is set, else its +12 (the code of both functions).
+// The groups the slot code has loaded so far, vertex [0] and pixel [1]: NCAA's engine owns those registers (the XDK's
+// GPU-owned constants: D3D never sends them from a device's shadow), see D3DDevice_BeginCommandBuffer_hook.
+std::atomic<uint64_t> g_ncaa_owned_groups[2] = {0, 0};
+uint64_t NcaaOwnedConstantGroups(bool pixel) { return g_ncaa_owned_groups[pixel ? 1 : 0].load(std::memory_order_relaxed); }
 namespace {
 constexpr u32 kNcaaConstantSlots = 0x83E92824, kNcaaConstantDevice = 0x83E927A0;
 u32 NcaaWord(u32 va) {
@@ -1052,6 +1056,8 @@ void MirrorNcaaConstants(u32 slot, u32 data, u32 count) {
                    u32(stage ? offsetof(d3d::Constants, PixelShaderF) : offsetof(d3d::Constants, VertexShaderF));
     std::memcpy(d.bytes + at + start * 16u, from, count * 16u);
     d.Dirty(stage, groups);
+    if ((g_ncaa_owned_groups[stage].load(std::memory_order_relaxed) & groups) != groups)
+      g_ncaa_owned_groups[stage].fetch_or(groups, std::memory_order_relaxed);
   }
 }
 }  // namespace

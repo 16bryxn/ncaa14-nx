@@ -86,6 +86,16 @@ REXCVAR_DEFINE_BOOL(banjo_renut_bookkeeping_after_present, true, "Banjo/Enhancem
                     "false: before the present, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// ncaa14-nx (2026-12-08): see D3DDevice_BeginCommandBuffer_hook.
+REXCVAR_DEFINE_BOOL(ncaa14_owned_constants, true, "Banjo/Renut",
+                    "ncaa14-nx: the float constant registers NCAA's engine loads by slot (82468ED8 / 82469020, straight "
+                    "into the ring) are not marked dirty when a command buffer's recording begins, as the XDK's GPU-owned "
+                    "constants are not: a recording then holds only those it sets, and its replay keeps the running "
+                    "device's (the mesh's matrices, loaded just before RunCommandBuffer). Without it each replayed draw "
+                    "took the recording device's empty registers: the players and the skinned meshes were not drawn")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t NcaaOwnedConstantGroups(bool pixel);  // hooks/state.cpp
+
 // banjo-nx (2026-10-20, from sa2-nx's sa2_renut_core_layout): see D3DDevice_Swap_hook.
 REXCVAR_DEFINE_BOOL(banjo_renut_core_layout, false, "Banjo/Enhancements",
                     "Renut's renderer on the Switch: at the first Swap the guest main thread (N&B's drawing thread, the "
@@ -966,6 +976,12 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
   d.TouchRange(native::off::TextureFetch, 0x300);  // banjo-nx (2026-10-26, banjo_renut_tags)
   for (u32 i = 0; i < 5; ++i)
     d.SetPending(i, ~u64(own[i]));
+  // ncaa14-nx (2026-12-08, ncaa14_owned_constants): the engine's own registers out of the recording's dirty groups.
+  static const bool owned_constants = REXCVAR_GET(ncaa14_owned_constants);
+  if (owned_constants) {
+    d.SetPending(0, d.Pending(0) & ~NcaaOwnedConstantGroups(false));
+    d.SetPending(1, d.Pending(1) & ~NcaaOwnedConstantGroups(true));
+  }
   static uint32_t begin_logged = 0;  // halo3-nx (2026-11-03): what this game's recordings inherit
   if (begin_logged < 8) {
     ++begin_logged;

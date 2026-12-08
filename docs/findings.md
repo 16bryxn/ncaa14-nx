@@ -51,7 +51,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 ## 3. NCAA's engine writes shader float constants into the ring, not the device: Renut never sees them
 
 - **Tag:** RENUT (the mechanism: any game that writes constants with its own SET_SHADER_CONSTANTS / LOAD_ALU_CONSTANT
-  packets), NCAA-ONLY (the addresses). **Status:** fixed (commit below), verified in out/pc_runs/const1.
+  packets), NCAA-ONLY (the addresses). **Status:** fixed (3389a7d3), verified in out/pc_runs/const1.
 - **What:**
   - NCAA sets most constants through a "constant slot" layer inside the D3D library's address range. The slot table
     is at *(0x83E92824), 16 bytes a slot: +4 the first register, +12 bit 0 vertex / bit 1 pixel. The device is taken
@@ -77,8 +77,8 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   the ring is the same as before. The same registers are then copied into the device the slot code chose, and their
   groups are marked pending. Plus `direct_calls.py --redo` (13 files) and hook_bypass_check (337 hooked, 0 bypassed).
 - **Verified:** const1 (Vulkan, the same route): the Skills Trainer stadium draws where heap16 showed flat grey; the
-  run device's VS float shadow 162-165 of 1,024 words nonzero at RunCommandBuffer (32 before). The player model is
-  still missing (open, next).
+  run device's VS float shadow 162-165 of 1,024 words nonzero at RunCommandBuffer (32 before). The players and
+  skinned meshes still missing then: finding 6.
 - **Not exact:** 82468ED8's packet is reserved for the count rounded up to 4 registers, but only count registers are
   copied. On the console the remaining registers get whatever the ring memory held; the mirror leaves them alone.
 
@@ -114,7 +114,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 5. A RenderDoc capture of a Renut PC run: the D3D12 back end, not Vulkan
 
-- **Tag:** RENUT (tooling). **Status:** committed with finding 3 (`tools/rdc_capture_pc.ps1`).
+- **Tag:** RENUT (tooling). **Status:** committed (3389a7d3, `tools/rdc_capture_pc.ps1`).
 - **What:** Vulkan captures need RenderDoc's layer registered system-wide, which is a system change that is not
   allowed here; the capture reported FAILED. Renut's D3D12 back end (`--renut_gpu_backend=d3d12`) captures with no
   registration.
@@ -127,3 +127,38 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - Outputs: pass list, per-event post-VS positions, constant buffers (the evidence in finding 3).
 - **Note:** what D3D12 shows is Renut's translation, so a fault confirmed on D3D12 needs one Vulkan run as well
   before it counts as general.
+
+## 6. A recording on a device of its own claims every float constant: the engine's own registers must stay out
+
+- **Tag:** RENUT (any game that records on its own device and loads per-mesh constants into the title ring before
+  RunCommandBuffer), XDK-21250 (the GPU-owned-constant pattern), NCAA-ONLY (the switch). **Status:** fixed, verified
+  (out/pc_runs/owned1); the commit follows this entry.
+- **What:**
+  - NCAA records each mesh's draws once, on a no-hardware device (A64C0000), with inherit tags 0.
+  - Each frame, per mesh, it loads the mesh's matrices with the slot layer (finding 3) into the title device and runs
+    the buffer. A histogram over 700,000 slot calls: all on the title device, none while recording. The bones are
+    slot 5 (c0, 32-152 registers), the per-draw block slot 0 (c156, 36), plus c192, c204, c208, c212, c232, c244.
+  - BeginCommandBuffer sets m_Pending to NOT(inherit tags), so with tags 0 every float group is dirty. The original
+    D3D does the same, and its draw flush (8246A718) writes pending groups from the shadow. So on the console those
+    registers must be GPU-owned (the XDK's GpuOwn*ShaderConstantF: D3D never sends them).
+  - Renut's first recorded op takes set.vs (every group), and the replay copies them over the running device's image,
+    which held the right matrices. Every replayed skinned draw got the recording device's empty c0-c151 and c156-c191.
+- **Symptom:** the stadium (immediate draws) drew, but the players, the backdrop and every other replayed mesh did
+  not. In the D3D12 capture rdc3, 242 of the frame's 414 draws had all post-VS positions 0. Event 336's constants
+  were exactly the recording device's: c152-c155 and c212-c217, nothing else.
+- **Found / verified:**
+  - "draw sources: 79,548 immediate, 157,784 replayed" in 10 s.
+  - The slot histogram (hist1), with the recording device never recording at a slot call (ring1).
+  - First-op logs (owned1): 23 of 24 first ops claim 060007FB instead of FFFFFFFFFE0007FF.
+  - owned1's screenshots: QB #10, the centre, a defender, #4 and the stadium backdrop drawn.
+- **Fix (app code):**
+  - `hooks/state.cpp` collects the groups the slot code loads, as the "owned" groups.
+  - `D3DDevice_BeginCommandBuffer_hook` (`hooks/device.cpp`) clears those groups from the recording's pending words,
+    behind `ncaa14_owned_constants`, on by default.
+  - A register the game really sets while recording still marks itself pending through the guest's own D3D code.
+- **Ruled out:**
+  - `banjo_renut_replay_inherits=true` (inherit1, rdc4): no change, the same 242 zero draws. The replay already
+    starts from the running image, and the first op's groups overwrite it.
+  - Keeping the float pending words as they were before Begin: no change either.
+- **Limit:** a recording made before the engine's first slot load still claims every group. That happened once in
+  owned1, at boot (probably a front-end buffer). Seeding the owned set from the slot table at boot would close it.

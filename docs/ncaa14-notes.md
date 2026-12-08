@@ -286,3 +286,12 @@ data), which the PC Renut build compiles.
   float shadow 162-165 of 1,024 words nonzero at its RunCommandBuffer (32 before): the slot writes land on the title
   device and the recorded draws inherit them. Still missing: the player model (his ring, the ball and his blob shadow
   draw). The diagnostics are removed.
+- 02:20-03:10, the missing players (docs/findings.md 6): rdc3 (D3D12) had 242 of 414 draws with zero positions, all
+  replayed from recorded command buffers ("158,240 replayed" in 10 s). NCAA records each mesh once on A64C0000 (inherit
+  tags 0, so every float group dirty at Begin) and loads its constants by slot into the title device before each run.
+  Tried and dropped: banjo_renut_replay_inherits (inherit1, rdc4) and keeping the pending float words through Begin;
+  neither changed a draw. Fix: the slot-loaded groups as the engine's own (GPU-owned) registers, out of a recording's
+  dirty groups at Begin (`ncaa14_owned_constants`, on). owned1: **the players draw**, and the stadium backdrop.
+- The run script failed to move inherit1's screenshots out of app/out/pc/capturas (moved by hand by timestamp).
+- Seen in passing: "1304 texture binds with a fetch exponent adjust ... which Renut does not apply" (a picture
+  question for later).
