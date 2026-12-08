@@ -210,3 +210,20 @@ data), which the PC Renut build compiles.
   release v1.10.2611 (`dxc_2026_11_26.zip`, 32,522,444 bytes) into `D:\ncaa14\ref\dxc_2026_11_26`, the DLLs and dxc.exe
   Authenticode-signed by Microsoft Corporation (checked); its `bin/x64` and `lib/x64` copied into dxc-bin (ignored by
   git, so a fresh clone needs the same copy).
+
+### First PC runs and the boot crash (2026-12-07 18:30-19:30)
+
+- Link fixes: two Renut imports still named Katamari functions (`GuestGetCurrentThreadId` is NCAA's 82449E48,
+  `GameXMemFree` 82493620); the queued backend's delta read set is 38 chunks; a stray brace in banjo_hand_natives.h.
+- Runs (out/pc_runs/boot1_xenos, boot2_emulated, boot3_emulated): both renderers stopped about 6 s in with a call to
+  guest 0 at lr 836499D0. Diagnostic raw hooks on 83649FF8 / 83649968 (removed again) showed the pool constructor
+  83649FF8 -> 83649F00 returning 1 instead of the object, and 82C2BF10 then refilling "object 1".
+- Cause, a post-codegen bug: the generated 83649F00 had `REX_DEAD_DEF(r3, ctx.r3.u64 = ctx.r31.u64)` before its
+  restgprlr tail. post_codegen.py ran twice on this tree (before and after the remap), and it never took
+  tools/tail_calls.py's `REX_MUSTTAIL return sub_X(ctx, base);` (its last step) back out, so the second run's analyses
+  read every one of the 12,029 as a call falling through to the next label. 83649FF8 is `beq; b 0x83649F00;
+  loc: li r3,0; blr`, so 83649F00's LiveOut lost r3. Fixed: `tail_calls.py --restore`, first of post_codegen's
+  restores; then a fresh codegen and post_codegen in full. Handoff for the base: D:\ncaa14\out\handoff-tail-calls-restore.md.
+- 2026-12-07 ~20:15: the fresh codegen ran (49.5 s, exit 0), and post_codegen_3 was underway, past localize_native,
+  when Claude Code stopped it because the PC was low on memory. app/generated is half processed. Do not build from it:
+  rerun `python tools/post_codegen.py` in full, or the codegen and then post_codegen, when memory allows.

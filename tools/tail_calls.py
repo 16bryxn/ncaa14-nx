@@ -56,11 +56,41 @@ def rewrite(text):
     return '\n'.join(out), n
 
 
+# ncaa14-nx (2026-12-07): --restore takes the guaranteed tail calls back out, first of post_codegen's restores. Without
+# it a second post_codegen on a processed tree had every analysis read `REX_MUSTTAIL return sub_X(ctx, base);` as a
+# plain call falling through to the next label (leaf_dead_stores.py's CALL matches, its `return;` check does not), so
+# a tail-called function's LiveOut missed what its caller's callers read: NCAA's 83649FF8 `b 0x83649F00` with
+# `li r3,0` at the next label made 83649F00's return value dead, REX_DEAD_DEF dropped its `mr r3,r31`, and the
+# constructor returned 1 (the boot crash at 836499D0).
+RESTORE = re.compile(r'^(\t+)REX_MUSTTAIL return ((?:__imp__)?sub_[0-9A-F]+|__imp__[A-Za-z_][A-Za-z0-9_]*)'
+                     r'\(ctx, base\);$', re.M)
+
+
+def restore(text):
+    return RESTORE.subn(lambda m: f'{m.group(1)}{m.group(2)}(ctx, base);\n{m.group(1)}return;', text)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gen', required=True)
     ap.add_argument('--check', action='store_true', help='count only, write nothing')
+    ap.add_argument('--restore', action='store_true', help='turn the tail calls back into call + return')
     a = ap.parse_args()
+    if a.restore:
+        total = files = 0
+        for path in sorted(glob.glob(os.path.join(a.gen, 'renut_recomp.*.cpp'))):
+            raw = open(path, 'rb').read()
+            crlf = b'\r\n' in raw
+            text = raw.decode('utf-8').replace('\r\n', '\n')
+            new, n = restore(text)
+            if n:
+                total += n
+                files += 1
+                if not a.check:
+                    open(path, 'wb').write((new.replace('\n', '\r\n') if crlf else new).encode('utf-8'))
+        print(f'tail_calls --restore: {total} tail calls back to call + return in {files} files'
+              + (' (check only)' if a.check else ''))
+        return 0
     if os.environ.get('BANJO_GEN_TAIL_CALLS') == '0':
         print('tail_calls: off (BANJO_GEN_TAIL_CALLS=0)')
         return 0
