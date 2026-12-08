@@ -263,3 +263,26 @@ data), which the PC Renut build compiles.
 - The build's codegen step reruns codegen + post_codegen only when codegen.build.stamp is older than one of its inputs
   (the xex, app/config/*.toml, overrides.toml, renut_config.toml, renut_manifest.toml, rexglue.exe) or after the step
   was interrupted; not for tools/*.py or app/src. build_pc_5's rerun came from the manifest and rexglue.exe (18:38).
+
+### In game: the grey scene (2026-12-08 01:30-02:20)
+
+- menu1 / menu2: into the Play Now submenu and on (`--input_script="26:START,60:A,70:A,...,106:A"`, Nike Skills
+  Trainer). menu2 ran out of guest physical memory after the menus (462 "physical memory not available"):
+  `--renut_record_heap_mb=16` (heap16) has none. Not the port's default yet (docs/findings.md 2).
+- In game the 3D scene is grey. sync32 (`asura_renut_view_sync_32bpp`) was worse. trace1's resolve trace shows the
+  scene in an FP16 target resolved through an R10G10B10A2 view (dmc_renut_view_sync_write_seq to try once the scene
+  draws).
+- RenderDoc on Renut's D3D12 back end (Vulkan needs a registered layer): `tools/rdc_capture_pc.ps1`, rdc1 / rdc2.
+  Event 1530 (104,808 indices): post-VS positions all 0, valid vertex buffers, VS cbuffer0 26 of 256 floats.
+- Diagnostics in DrawIndexedVertices / RunCommandBuffer (cdiag1 / cdiag2, temporary): the recording device's VS float
+  shadow 16-17 of 1,024 words nonzero at the big draws, the run device's 32.
+- Cause: NCAA's engine writes constants by slot straight into the ring: 82468ED8 (SET_SHADER_CONSTANTS, opcode 0x56,
+  through 82468680) and 82469020 (LOAD_ALU_CONSTANT from memory, through 82468FA0). Neither touches the device, and
+  Renut reads constants only from the device. Fix: raw hooks mirroring them into the chosen device with their groups
+  pending (state.cpp), `direct_calls.py --redo` (13 files), hook_bypass_check 337 hooked / 0 bypassed. Details in
+  docs/findings.md 3. build_pc_7 (no codegen rerun: the stamp is 23:50, newer than its inputs).
+- const1 (build_pc_7, Vulkan, the same route, 150 s): **the Skills Trainer's stadium draws** (the black turf, the volt
+  end zone and numbers, posts, nets, stands: that field's own look), 0 memory failures, 0 dropped. The run device's VS
+  float shadow 162-165 of 1,024 words nonzero at its RunCommandBuffer (32 before): the slot writes land on the title
+  device and the recorded draws inherit them. Still missing: the player model (his ring, the ball and his blob shadow
+  draw). The diagnostics are removed.

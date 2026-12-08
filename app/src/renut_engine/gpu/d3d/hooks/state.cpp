@@ -1012,6 +1012,69 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_826374B0, D3DDevice_SetVertexShaderConstantI_hook)
 BANJO_RENUT_UNHOOKED_HOOK(sub_82637500, D3DDevice_SetPixelShaderConstantI_hook);  // D3DDevice_SetPixelShaderConstantI  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824D4588 0.33, next 0.33))  // ncaa14-nx: not hooked (no counterpart placed)
 BANJO_RENUT_UNHOOKED_HOOK(sub_8263ED90, D3DDevice_EndIndexedVertices_hook);  // D3DDevice_EndIndexedVertices  // katamari-nx: not hooked (signature too weak or ambiguous (sub_8255A1E8 0.63, next 0.31))  // ncaa14-nx: not hooked (no counterpart placed)
 
+// ncaa14-nx (2026-12-08): NCAA's engine sets its shader float constants by "slot", straight into the ring, and never
+// into the device: 82468ED8(slot, data, count) reserves a SET_SHADER_CONSTANTS packet (type 3, opcode 0x56) with
+// 82468680 and copies count * 16 bytes into it; 82469020(slot, address, count) writes a LOAD_ALU_CONSTANT (opcode 0x2F)
+// with 82468FA0, the GPU reading the registers from memory. Both for the vertex shader, the pixel shader or both, from
+// the slot's flags. The console's GPU gets the registers from the ring; Renut's draws take them from the device's
+// float constants under m_Pending[0] / [1], which stayed zero: the 3D scene's vertex shaders put every vertex at 0
+// (RenderDoc, event 1530: post-VS positions all 0, cbuffer0 26 of 256 floats set). Now the original runs (the ring as
+// before), then the same registers are written into the device it chose and their groups marked pending.
+// The slot table: *(0x83E92824) + slot * 16: +4 the first register, +12 bit 0 vertex, bit 1 pixel. The device: the
+// object at *(0x83E927A0), its +16 when +188 is set, else its +12 (the code of both functions).
+namespace {
+constexpr u32 kNcaaConstantSlots = 0x83E92824, kNcaaConstantDevice = 0x83E927A0;
+u32 NcaaWord(u32 va) {
+  const auto *p = va ? GuestPtr<const be_u32>(va) : nullptr;
+  return p ? u32(*p) : 0u;
+}
+void MirrorNcaaConstants(u32 slot, u32 data, u32 count) {
+  const u32 table = NcaaWord(kNcaaConstantSlots), object = NcaaWord(kNcaaConstantDevice);
+  if (!table || !object || !count || !data)
+    return;
+  const u32 entry = table + slot * 16u;
+  const u32 start = NcaaWord(entry + 4), flags = NcaaWord(entry + 12);
+  const u32 device = NcaaWord(object + 188) ? NcaaWord(object + 16) : NcaaWord(object + 12);
+  if (!device || start >= 256 || !(flags & 3u))
+    return;
+  count = std::min(count, 256u - start);
+  const auto *from = GuestPtr<const u8>(data);
+  native::Device d = native::DeviceAt(device);
+  if (!from || !d)
+    return;
+  uint64_t groups = 0;  // D3DTAGCOLLECTION: group g (4 registers) is bit 63 - g
+  for (u32 g = start >> 2; g <= (start + count - 1) >> 2; ++g)
+    groups |= uint64_t(1) << (63 - g);
+  for (u32 stage = 0; stage < 2; ++stage) {
+    if (!(flags & (1u << stage)))
+      continue;
+    const u32 at = u32(offsetof(d3d::Device, m_Constants)) +
+                   u32(stage ? offsetof(d3d::Constants, PixelShaderF) : offsetof(d3d::Constants, VertexShaderF));
+    std::memcpy(d.bytes + at + start * 16u, from, count * 16u);
+    d.Dirty(stage, groups);
+  }
+}
+}  // namespace
+// 82468ED8: the packet is reserved for the count rounded up to 4 registers but only count are copied (the others keep
+// what the ring held, which nothing here can know): count registers mirrored.
+BANJO_RENUT_HOOK_RAW(sub_82468ED8) {  // ncaa14-nx: NCAA's constant slot set (slot r3, data r4, count r5), see above
+  const u32 slot = ctx.r3.u32, data = ctx.r4.u32, count = ctx.r5.u32;
+  {
+    ::banjo::renut_gpu::PreservedNonVolatiles keep(ctx);
+    __imp__sub_82468ED8(ctx, base);
+  }
+  MirrorNcaaConstants(slot, data, count);
+}
+// 82469020: the GPU loads the count rounded up to 4 registers from memory: those mirrored.
+BANJO_RENUT_HOOK_RAW(sub_82469020) {  // ncaa14-nx: NCAA's constant slot load (slot r3, address r4, count r5), see above
+  const u32 slot = ctx.r3.u32, data = ctx.r4.u32, count = (ctx.r5.u32 + 3u) & ~3u;
+  {
+    ::banjo::renut_gpu::PreservedNonVolatiles keep(ctx);
+    __imp__sub_82469020(ctx, base);
+  }
+  MirrorNcaaConstants(slot, data, count);
+}
+
 // Render state getters, by their index in N&B's table (off_82E506F0, field 0).
 BANJO_RENUT_HOOK(sub_824451E8, GetRenderStateHook<10>);  // D3DDevice_GetRenderState_ZEnable  // katamari-nx: N&B sub_82635778, render state 10 getter (state tables, this game index 10)  // ncaa14-nx: Katamari sub_824DC330, render state 10 getter (the state tables 0x83E46C20 / 0x83E470E0)
 BANJO_RENUT_HOOK(sub_82490968, GetRenderStateHook<11>);  // D3DDevice_GetRenderState_ZFunc  // katamari-nx: N&B sub_826357B0, render state 11 getter (state tables, this game index 11)  // ncaa14-nx: Katamari sub_824DC390, render state 11 getter (the state tables 0x83E46C20 / 0x83E470E0)
