@@ -361,3 +361,17 @@ data), which the PC Renut build compiles.
     from the committed source (build_switch_15).
   - Main menu not reached in the emulator: it needs the patched Ryubing Katamari used (not on this machine).
 - Runs one at a time, 24.5 GB of free commit memory before each. Never the console.
+
+## Open: choppy frames in a snow night game (the user's PC play, 2026-12-08 14:47-14:54)
+
+- The user reports: the picture is right, but frames are choppy in a snow game at night. Log out/pc_play/renut.log.
+- In play (14:52-14:54): 49-60 fps, 1 % lows 13-37 fps, frames spread 11-23 ms even at 60 fps on average.
+  - Render thread 4-7 ms a frame, GPU about 4.5 ms: both under budget, so the uneven frames are the game thread's own
+    CPU work.
+  - Spikes of 130-240 ms on top: 3-20 new pipelines per 10 s (snow and night shaders, not in the day runs), and
+    readback of 80-330 MB per 10 s.
+- Before kickoff: freezes up to 10 s (14:51:44-14:51:54, with 120 pipelines built and the render thread idle):
+  loading.
+- The day run q1 had similar 1 % lows (14-25 fps).
+- Next step, if wanted: a CPU profile of a snow night game; pipeline builds and readback separated from game-thread
+  time.
