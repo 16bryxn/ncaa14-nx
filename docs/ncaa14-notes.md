@@ -205,3 +205,8 @@ data), which the PC Renut build compiles.
   SubresourceLayout and SetTextureHeader take stack arguments.
 - hook_bypass_check before post_codegen: the new hooks' direct `__imp__` calls (InitializeApiState, the command buffers,
   tiling, ...), as expected: post_codegen in full again.
+- DXC (Renut's XenosRecomp links dxcompiler): the repo's `app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin` has
+  only the headers (its .gitignore keeps `bin/` and `x64/` out). Fetched as the session prompt allows: Microsoft's
+  release v1.10.2611 (`dxc_2026_11_26.zip`, 32,522,444 bytes) into `D:\ncaa14\ref\dxc_2026_11_26`, the DLLs and dxc.exe
+  Authenticode-signed by Microsoft Corporation (checked); its `bin/x64` and `lib/x64` copied into dxc-bin (ignored by
+  git, so a fresh clone needs the same copy).

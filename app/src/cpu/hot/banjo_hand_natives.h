@@ -80,7 +80,6 @@ enum : uint32_t {
   kXAudioMix = 5,
   kNatives = 6
 };
-};
 extern uint8_t g_state[kNatives];
 uint8_t Init(uint32_t which);
 [[gnu::always_inline]] inline bool On(uint32_t which) {
