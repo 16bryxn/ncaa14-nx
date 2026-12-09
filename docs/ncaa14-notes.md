@@ -769,3 +769,7 @@ data), which the PC Renut build compiles.
   - loop7 (one core, the 60 Hz loop in mode 2) and loop8 (both fixed loops in mode 2): still 0.6-0.8x.
   - thr14's 0.59x was measured over the kickoff tutorial's "Snap the Ball" prompts: not a clean measurement, and the
     loops in loop2 (the same delay) kept their rates. The "frames-ahead wait" lead above is withdrawn.
+- nx28 (Switch build 27: the finding 21 guard and `ncaa14_loop_report`; live presses as nx27, Tennessee at Alabama,
+  a kickoff return): the four loops at their rates in the menus; in the game the 60 Hz sim 44-57 ticks a second,
+  the render loop 7-24, the 30 Hz loop 3-20 (finding 26). No `[bad call]` line. Stopped at 1030 s (its own process;
+  the SD's toml put back, live_input.txt emptied).

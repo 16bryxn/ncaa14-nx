@@ -569,11 +569,21 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - One logical core (loop6, as aff1): the 60 Hz sim 23-41 ticks a second, the 30 Hz loop 20-29, the render loop
     40-54. The game clock 0.6-0.8x and the play clock 0.65-0.79x: what the console shows.
   - A render-loop throttle (loop5, 27-45 ticks a second) and a 22 ms render delay (loop2: the render loop 35 a
-    second, the other three at their rates): the clocks keep real time (loop5's captures). So the render loop's rate
-    does not set game time; the fixed-rate loops do.
+    second, the other three at their rates): the clocks keep real time (loop5's captures).
   - Setting the 60 Hz and 30 Hz loops to mode 2 from outside (loop7, loop8, scratch setword.py; dt then the real
     elapsed time, 30-46 ms) on one core did not bring the clocks back (0.6-0.8x): the game counts ticks, not dt.
-- **So:** the slow motion is the sim and the 30 Hz loop not ticking at 60 and 30 a second: CPU time on the guest
-  threads (their steps' cost, and how they share the Switch's cores). A timing patch (more catch-up ticks, or dt)
-  does not help a loop whose step alone costs more than its period; the fixes are the steps' cost (hot functions,
-  PGO) and thread placement, measured by this line on the console and the emulator.
+  - The 30 Hz loop and the render loop are paired through a gate (the object at 83E488EC):
+    the 30 Hz loop's ready check (824F0B48 > 82B4E528) passes when the gate's counter +0 is above 0 (or
+    its elapsed time reaches a threshold), the render loop's (824F09E8 > 82B4E5F0) on counter +4. So the 30 Hz loop
+    ticks at most about once per render frame.
+  - The emulator (nx28, Switch build 27, in the game): the 60 Hz sim 44-57 ticks a second, the render loop 7-24,
+    **the 30 Hz loop 3-20, at or under the render loop's rate**; nx27's game clock was 0.23x. In the menus all four
+    keep their rates (the third loop's rate field reads 60 there).
+  - Every run fits "game time = the 30 Hz loop's ticks / 30": cap20 (render 20, 0.67x), thr12 and loop5 (render
+    about 30, 1.0x), loop2 (render 35, the 30 Hz loop 30.0-30.2, 1.0x), one core (the 30 Hz loop itself starved,
+    20-29: 0.65-0.79x), the emulator (3-20: about 0.23x).
+- **So:** game time runs at real speed only while the render loop makes at least 30 frames a second **and** the 30 Hz
+  loop gets the CPU for its own steps. The emulator fails the first (GPU-bound at 7-24 frames). The console at 36-47
+  frames and 0.36x must fail the second (CPU), or both: its `ncaa14_loop_report` lines will say which. A timing
+  patch (more catch-up ticks, or dt) does not help a loop whose step costs more than its period; the fixes are the
+  steps' and the frame's cost (hot functions, PGO, the GPU path) and thread placement.
