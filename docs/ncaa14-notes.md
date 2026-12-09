@@ -517,3 +517,63 @@ data), which the PC Renut build compiles.
 - Next: the draw log (`banjo_renut_diag_draw_log_s` / `_until_s` / `_every`: every draw of one frame in N, both
   back ends) in night play on the PC (dl_pc) and in the emulator, diffed by vertex/pixel shader; then
   `renut_diag_ps_constants` ([psconst], [pstex]) on the shaders that differ.
+- Run 2's clocks (the user: a Mariko overclock): CPU 1785 MHz, GPU 614.4 MHz, memory 1600 MHz in every 10 s report
+  (sys-clk's 768 for the GPU did not take: 614.4 the whole run, as in run 1). Slow motion with the CPU at 1785 MHz
+  and four cores.
+
+## The race test (2026-12-08 21:55-)
+
+- The user, separately from run 2: with the console overclocked (about 1938 MHz CPU, 768 GPU, 1600 memory) live
+  plays are still slow motion, at about 43 fps.
+- dl_pc (the draw log on; the same binary as rv4): facemasks, but every on-field helmet white, both teams; the
+  sideline players' helmets right. So on the PC it differs from load to load: rv4 right, cap30 wrong (no capture),
+  cap30b right, dl_pc wrong. The two wrong were the slower set-ups (30 fps; the draw log writing every draw).
+- The idea: NCAA's CPU reads the composites' memory after the resolve with no D3D sync (no fence: every fence path
+  goes through QueueFenceCompletion, which installs the pending readbacks; NCAA has no InsertCallback). On the
+  console the GPU is done by then. Renut's readback lands when the frame's GPU work is done, a frame or two later;
+  the slower the GPU and render thread, the more often the CPU reads first. The Switch, always wrong, has the
+  slowest.
+- The test key (build 31/32, PC; build 21, Switch): `ncaa14_resolve_waits_readback` (default false). Each resolve
+  into a texture outside a command buffer makes the game's thread wait until the render thread has played it and
+  installed every pending readback. Build 31 aborted at its first resolve: the wait was queued with
+  render_thread::Queue, which runs with State().mutex held, and SettleReadbacksNow takes it again (std::mutex
+  locked twice: abort). Build 32 queues it with QueueUnlocked, as QueueFenceCompletion does.
+- PC runs on the gr2 route, build 32:
+  - race1 (on): right (Florida orange, Alabama crimson, grey facemasks). 3605 of 296001 resolves found readbacks
+    pending and installed them. About 60 fps in play: the wait costs little on the PC.
+  - race2 (on): right (LSU at Alabama). race3 (on): the route stuck on the kickoff's help; no close-up.
+  - off1 (off): crashed in play at 213 s (finding 21). off2 (off): right (Tennessee at Alabama).
+  - So on the PC, with the wait on, right in 2 of 2; with it off, right in 4 of 6 loads so far. Not decisive on the
+    PC; the emulator, where it is always wrong, decides.
+- nx18 (build 21, out/emu_nx18.toml): nx12's keys plus the wait, scripted to a night Exhibition.
+  - nx18: the script missed: the title came at 90-121 s, the main menu at 136 s; the A presses at 142 and 154 were
+    not taken, the focus moved to Ultimate Team ("connection failed"), and the A presses that followed went Play Now,
+    then the Nike Skills Trainer (its RIGHT had been spent at the title). The trainer's helmets are crimson with
+    facemasks, but nx4's trainer (before any of the fixes) was crimson too: the trainer does not tell. The wait ran:
+    250001 resolves waited, 9144 found readbacks pending. Inconclusive.
+  - nx19: nx18's keys, the script remade from nx18's timeline with `@3r` presses (never missed), plus
+    `ncaa14_delay_census_s = 10` (build 21's delay census, the slow motion).
+- nx20 (the user, by hand, build 21, the wait on): "facemasks missing, helmet colour still wrong; half coloured and
+  half faded". The race is not it on the Switch.
+
+## The night helmets: the Switch's post-processing precision (2026-12-08 23:00 - 2026-12-09 00:10; finding 22)
+
+- nx20's readback list against race1's: the emulator alone read back a 256x256 with levels 0-6, a 1x1 and a 32x32.
+  On the PC the same 256x256 header (B5CF32F0) is R16G16B16A16_UNORM: `renut_post_process_precision` is "High" on the
+  PC and "Game" in app/ncaa14_switch_defaults.toml (the earlier "only three keys differ" check compared the SD toml,
+  not the baked defaults).
+- PC at "Game", gr2 route: game1, game3 pale field helmets (facemasks kept); game2 (`ncaa14_readback_skip_sizes =
+  "256x256,1x1,32x32"`, build 33) right; game4 ("256x256") right; game5 ("1x1,32x32") pale.
+- Fix (builds 34-35): `ncaa14_readback_post_targets` (default false). A destination a small 8-bit post-processing
+  target resolves into (IsLowPrecisionPostTarget's test on the source surface) is marked, and none of its levels is
+  rect-read-back. game6 (build 34, the source test alone): levels 1-6 still read back (resolved from a larger
+  target), still pale. game7 (build 35, the mark): the readback set the same as race1's (33 kinds), crimson and
+  orange helmets with facemasks.
+- The delay census on the PC (game2, in play): the game's delaying threads poll (1 ms asked, about 1.8 ms got,
+  microseconds of work between); none is a step-then-fixed-sleep loop.
+- nx21 (build 22, the fix, census on; 2026-12-09 05:00-06:00): nobody played; the attract loop ran the full hour.
+  The mark worked (a 32x32 post target's destination B5FD1190 not read back). The attract clips are day games:
+  Texas A&M helmets maroon with facemasks (captura_040_0605s). The night Exhibition is still unchecked on Switch.
+- The delay census on the emulator (attract play): the same polling threads as the PC (1 ms asked, about 1.22 ms
+  got), the main thread 5 ms, others 10 ms and 50 ms; one thread (F8000174) works 2.6-3.9 ms between its delays
+  (24-32 % asleep). No fixed-sleep step loop here either.

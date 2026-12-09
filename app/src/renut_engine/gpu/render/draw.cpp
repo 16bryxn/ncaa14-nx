@@ -66,6 +66,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/guest/resources.h"
 #include "renut_engine/gpu/render/shader_library.h"  // banjo-nx: ShaderBoolSpecMask
 #include "renut_engine/gpu/render/surfaces.h"
+#include "renut_engine/gpu/guest/widescreen.h"  // ncaa14-nx: GuestScreenWidth (PostTargetSource)
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/render/vertex_format.h"
 #include "renut_engine/gpu/backend/video_internal.h"
@@ -20385,9 +20386,45 @@ bool RectReadbackWantedLocked(const HostTexture *d) {
     ++g_rect_handover_refused;
   return true;
 }
+// ncaa14-nx (2026-12-08, the night helmets; a test): destinations of these sizes ("WxH,WxH", the destination's level 0)
+// are not read back. The Switch's "Game" post-processing precision keeps a 256x256 target with its mips (and a 1x1 and a
+// 32x32) in 8 bits, so they are read back there and not on the PC (16 bits at "High"); the PC at "Game" (game1) shows
+// the pale field helmets. Empty: every destination as before.
+REXCVAR_DEFINE_STRING(ncaa14_readback_skip_sizes, "", "Banjo/Renut",
+                      "ncaa14-nx test: resolve destinations of these sizes (\"256x256,1x1\") are not read back to guest "
+                      "memory. Empty: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool RectReadbackSkippedSize(u32 w, u32 h) {
+  static const std::vector<std::pair<u32, u32>> sizes = [] {
+    std::vector<std::pair<u32, u32>> v;
+    const std::string &s = REXCVAR_GET(ncaa14_readback_skip_sizes);
+    size_t at = 0;
+    while (at < s.size()) {
+      size_t end = s.find(',', at);
+      if (end == std::string::npos)
+        end = s.size();
+      unsigned a = 0, b = 0;
+      if (std::sscanf(s.substr(at, end - at).c_str(), "%ux%u", &a, &b) == 2)
+        v.emplace_back(a, b);
+      at = end + 1;
+    }
+    return v;
+  }();
+  for (const auto &[a, b] : sizes)
+    if (a == w && b == h)
+      return true;
+  return false;
+}
+uint64_t g_rect_readbacks_size_skipped = 0;
 void QueueRectReadbackLocked(VideoState &s, HostTexture *dest, u32 level, i32 x, i32 y, u32 w, u32 h) {
   if (ScreenDerivedSize(dest->width, dest->height)) {
     ++g_rect_readbacks_screen;
+    return;
+  }
+  if (RectReadbackSkippedSize(dest->width, dest->height)) {
+    if (g_rect_readbacks_size_skipped++ < 8)
+      RGPU_INFO("[ncaa14] resolve into {:08X} ({}x{} level {}) not read back (ncaa14_readback_skip_sizes)",
+                dest->guest_va, dest->width, dest->height, level);
     return;
   }
   if (RectStreakHeldLocked(dest, level)) {
@@ -20696,11 +20733,44 @@ void ResolveCensus(const HostTexture *dest, uint32_t slice, uint32_t z, u32 leve
             dest->desc[5], path);
 }
 
+// ncaa14-nx (2026-12-09, the night helmets; finding 22): a resolve from a small single-sampled 8_8_8_8 colour target
+// (half the screen or less each way: graphics_options.cpp's IsLowPrecisionPostTarget, the targets "High"
+// renut_post_process_precision makes 16-bit) is not rect-read-back. On the PC at "High" (the default) those targets are
+// R16G16B16A16_UNORM, so their destinations take that format and RectReadbackDestination never takes them; at "Game"
+// (the Switch's default) they stay 8-bit and were read back. Among them NCAA's night 256x256 map (a pair resolved in
+// turn, then a 7-level chain whose header shares the first one's memory): read back, the field players' night helmets
+// came out pale (PC game1, game3 at "Game"; game2 and game4 with the 256x256 left out, right; game5 with only the 1x1
+// and 32x32 left out, wrong). The GPU alone reads them; the CPU's composites are resolved from larger targets.
+REXCVAR_DEFINE_BOOL(ncaa14_readback_post_targets, false, "Banjo/Renut",
+                    "ncaa14-nx: resolves from small 8-bit post-processing targets (half the screen or less) are also "
+                    "read back to guest memory, as before 2026-12-09 (at \"Game\" post-processing precision only; the "
+                    "night helmets come out pale). false: not read back, as the PC at \"High\" does")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_rect_readbacks_post = 0;
+bool PostTargetSource(const HostSurface *surface) {
+  return surface && !surface->depth && surface->samples == plume::RenderSampleCount::COUNT_1 &&
+         surface->width * 2 <= GuestScreenWidth() && surface->height * 2 <= 720u &&
+         GpuColorFormat((surface->color_info_word >> 16) & 0xF) == GpuColorFormat::Fmt8_8_8_8;
+}
 void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level, i32 x, i32 y,
-                                u32 w, u32 h) {
+                                u32 w, u32 h, const HostSurface *source = nullptr) {
   ResolveCensus(dest, slice, z, level);
   if (!slice && !z && !level && SmallReadbackDestination(dest)) {  // ssasr-nx (2026-11-28)
     QueueSmallReadbackLocked(s, dest);
+    return;
+  }
+  // A destination a post-processing target resolved into keeps the mark for all its levels: at "High" its level-0
+  // resolve gives it the target's 16-bit format, and the later resolves of its mips (from larger targets: NCAA's 7-level
+  // chain) convert into that format and are not read back either.
+  static const bool post_targets = REXCVAR_GET(ncaa14_readback_post_targets);
+  if (!post_targets && dest && PostTargetSource(source))
+    dest->ncaa14_post_dest = true;
+  if (!post_targets && !slice && !z && dest && dest->ncaa14_post_dest && RectReadbackDestination(dest)) {
+    if (g_rect_readbacks_post++ < 12)
+      RGPU_INFO("[ncaa14] resolve from the {}x{} target into {:08X} ({}x{} level {}), a post-processing target's "
+                "destination, not read back (ncaa14_readback_post_targets; {} so far)", source ? source->width : 0u,
+                source ? source->height : 0u, dest->guest_va, dest->width, dest->height, level,
+                g_rect_readbacks_post);
     return;
   }
   if (!slice && !z && RectReadbackDestination(dest)) {  // ncaa14-nx (2026-12-08): any level, its rect
@@ -20940,6 +21010,21 @@ void SettleReadbacksForFence() {
     return;
   std::lock_guard lock(State().mutex);
   detail::SettleRectReadbacksLocked(State());
+}
+// ncaa14-nx (2026-12-08, the race test; hooks/draw.cpp D3DDevice_Resolve_hook, ncaa14_resolve_waits_readback): every
+// pending rect readback installed now, whatever ncaa14_fence_waits_readbacks says. Render thread.
+uint64_t g_resolve_waits = 0, g_resolve_waits_installed = 0;
+void SettleReadbacksNow() {
+  std::lock_guard lock(State().mutex);
+  ++g_resolve_waits;
+  if (detail::SettleRectReadbacksLocked(State()))
+    ++g_resolve_waits_installed;
+  static uint64_t logged = 0;
+  if (g_resolve_waits >= logged + 2000 || logged == 0) {
+    logged = g_resolve_waits;
+    RGPU_INFO("[ncaa14] resolve waits for their readbacks (ncaa14_resolve_waits_readback): {} resolves waited, {} "
+              "found readbacks pending and installed them", g_resolve_waits, g_resolve_waits_installed);
+  }
 }
 
 // banjo-nx (2026-10-26, banjo_renut_diag_unleashed_census): see draw.h.
@@ -25795,7 +25880,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
           }
         }
         detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level, dest_x, dest_y, u32(src.x2 - src.x1),
-                                           u32(src.y2 - src.y1));  // sasrt-nx (2026-10-30); ncaa14-nx: the rect
+                                           u32(src.y2 - src.y1), surface);  // sasrt-nx (2026-10-30); ncaa14-nx: the rect
         if (dest->extra_levels && LazyResolveMipsOn()) {
           // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read
           // (FlushResolveMipsLocked), or before level 0 is written another way. Every way a draw takes a texture's words

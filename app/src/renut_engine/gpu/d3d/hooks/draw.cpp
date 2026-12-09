@@ -57,6 +57,14 @@ REXCVAR_DEFINE_BOOL(deadpool_up_min_vertex, true, "Banjo/Enhancements",
 
 using namespace renut::gpu;
 
+namespace renut::gpu {
+void SettleReadbacksNow();  // render/draw.cpp (ncaa14-nx, the race test)
+}
+REXCVAR_DEFINE_BOOL(ncaa14_resolve_waits_readback, false, "Banjo/Renut",
+                    "ncaa14-nx test (the night helmets and facemasks): the game's thread waits at each Resolve into a "
+                    "texture until the render thread has run it and its readback is in guest memory, so the CPU never "
+                    "reads a composite before its copy lands. Slow. false: as before");
+
 // A float argument also takes the GPR (or stack) slot of its position, which
 // the marshaling does not skip: the u32 after each double in the hooks'
 // parameters stands in for it.
@@ -361,6 +369,15 @@ void D3DDevice_Resolve_hook(u32 device, u32 flags, u32 rect_va, u32 dest_texture
   }
   Resolve(device, flags, has_rect ? &rect : nullptr, dest_texture, dest_x, dest_y, dest_level,
           dest_slice, color_va, float(clear_z), clear_stencil, parameters);
+  // ncaa14-nx (2026-12-08, the night helmets and facemasks): the race test. With the key on, the game's thread waits
+  // here until the render thread has run this resolve and installed its readback (and any other pending), so the CPU
+  // can never read a composite's memory before its copy is there. Slow; a test. A resolve recorded into a command
+  // buffer is played later and is not waited for.
+  static const bool wait = REXCVAR_GET(ncaa14_resolve_waits_readback);
+  if (wait && dest_texture && !IsRecordingCommandBuffer(device)) {
+    render_thread::QueueUnlocked([] { SettleReadbacksNow(); });  // it takes State().mutex itself
+    render_thread::Drain();
+  }
 }
 
 // void D3DDevice_BeginTiling(D3DDevice*, DWORD Count, const D3DRECT *pTileRects,

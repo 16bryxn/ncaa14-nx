@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -1347,7 +1348,85 @@ void ApplyGuestCoreLayoutAtWait() {
 extern "C" thread_local bool g_rex_yield_backoff_exempt;
 #endif
 
+// ncaa14-nx (2026-12-08, the slow motion in live plays on the Switch): the delay census. NCAA's simulation threads
+// (XT@82FFA450) spend their waits in KeDelayExecutionThread. A loop of "a step, then a fixed sleep" slows the game by
+// (sleep + the step's time) against the PC's; a loop that sleeps to a deadline does not. Every N seconds each guest
+// thread that delayed logs its delays: how many, what they asked for, what they got, and the work between them (the
+// time from one delay's return to the next delay). 0: off.
+REXCVAR_DEFINE_INT32(ncaa14_delay_census_s, 0, "Threading",
+                     "ncaa14-nx: every N seconds, per guest thread, its KeDelayExecutionThread calls (count, asked, "
+                     "got, the work between them). 0: off")
+    .range(0, 3600)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+struct DelayCensusStats {
+  uint64_t window_start = 0, last_return = 0, calls = 0, asked_us = 0, got_us = 0, work_us = 0, work_n = 0;
+  uint64_t max_got_us = 0, max_work_us = 0, min_asked_us = ~0ull, max_asked_us = 0, under_1ms = 0, over_2x = 0;
+};
+thread_local DelayCensusStats t_delay_census;
+uint64_t DelayCensusNowUs() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
+struct DelayCensusScope {
+  const uint32_t period_s;
+  const std::string &name;
+  const uint32_t id;
+  uint64_t asked_us = 0, start = 0;
+  DelayCensusScope(uint32_t period, const std::string &thread_name, uint32_t thread_id, int64_t interval)
+      : period_s(period), name(thread_name), id(thread_id) {
+    if (!period_s)
+      return;
+    asked_us = interval < 0 ? uint64_t(-interval) / 10 : 0;  // 100 ns ticks; absolute times count as 0
+    start = DelayCensusNowUs();
+  }
+  ~DelayCensusScope() {
+    if (!period_s)
+      return;
+    auto &c = t_delay_census;
+    const uint64_t end = DelayCensusNowUs(), got = end - start;
+    if (c.last_return) {
+      const uint64_t work = start - c.last_return;
+      c.work_us += work;
+      ++c.work_n;
+      c.max_work_us = std::max(c.max_work_us, work);
+    } else {
+      c.window_start = start;
+    }
+    c.last_return = end;
+    ++c.calls;
+    c.asked_us += asked_us;
+    c.got_us += got;
+    c.max_got_us = std::max(c.max_got_us, got);
+    c.min_asked_us = std::min(c.min_asked_us, asked_us);
+    c.max_asked_us = std::max(c.max_asked_us, asked_us);
+    if (asked_us < 1000)
+      ++c.under_1ms;
+    if (asked_us >= 1000 && got > 2 * asked_us)
+      ++c.over_2x;
+    const uint64_t window = end - c.window_start;
+    if (window < uint64_t(period_s) * 1000000ull)
+      return;
+    const uint64_t n = c.calls;
+    REXSYS_INFO("[delay] {} ({:X}): {} delays in {:.1f} s: asked {} us on average ({}-{}), got {} us (max {}), "
+                "work between {} us (max {}); {} asked under 1 ms, {} got over twice what they asked; asleep "
+                "{:.0f} %",
+                name, id, n, window / 1e6, c.asked_us / n, c.min_asked_us, c.max_asked_us, c.got_us / n,
+                c.max_got_us, c.work_n ? c.work_us / c.work_n : 0, c.max_work_us, c.under_1ms, c.over_2x,
+                100.0 * double(c.got_us) / double(window ? window : 1));
+    const uint64_t keep = c.last_return;
+    c = DelayCensusStats{};
+    c.last_return = keep;
+    c.window_start = keep;
+  }
+};
+}  // namespace
+
 X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t interval) {
+  static const uint32_t census_s = uint32_t(REXCVAR_GET(ncaa14_delay_census_s));
+  DelayCensusScope census(census_s, thread_name_, thread_id_, int64_t(interval));
   ApplyGuestCoreLayoutAtWait();  // dishonored-nx (sa2-nx's; port 103)
   int64_t timeout_ticks = interval;
   uint32_t timeout_ms;

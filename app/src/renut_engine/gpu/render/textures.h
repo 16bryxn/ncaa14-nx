@@ -207,6 +207,9 @@ struct HostTexture {
   uint64_t handed_writes = 0;
   std::shared_ptr<DepthImage> held;
   bool held_current = false;
+  // ncaa14-nx (2026-12-09, ncaa14_readback_post_targets, render/draw.cpp): a resolve from a small 8-bit post-processing
+  // target went into it (at "High" precision it would have that target's 16-bit format): none of its levels is read back.
+  bool ncaa14_post_dest = false;
   // kameo-nx (2026-11-03, banjo_deko3d_color_handover): the resolve left in that image is a colour resolve.
   bool handed_color = false;
   // Port 466 (2026-12-01, renut_handover_seed_dest; render/draw.cpp): 'texture' has been written by a resolve (copied,

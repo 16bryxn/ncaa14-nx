@@ -415,3 +415,40 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - On the console the same keys ran a whole session (run 1). Which of the four does it is not separated; the CPU
     profiler, which samples every registered thread every 2 ms, is the likely one.
 - **Rule:** emulator runs leave these keys out. Console packages may keep them.
+
+## 21. A guest work item called with its callback already cleared (82A233B8): an intermittent crash in play on the PC
+
+- **Tag:** NCAA-ONLY. **Status:** found; not looked into.
+- **What:**
+  - off1 (build 32, 2026-12-08 22:14, at 213 s in play) and rv2 (19:25): `[bad call] target 00000000 lr 82A233B8`,
+    then `[FATAL] Call to invalid or unregistered function at guest address 0x00000000`. Two of about ten PC runs on
+    the gr2 route; the same site both times.
+  - The code (renut_recomp.142.cpp, the function around 82A23300): after a 64-bit compare-and-swap on the item's
+    state it calls the item's function at +8 with +12 and r27, then stores 0 into +8. The function was already 0:
+    the item ran twice, or was cleared while queued. A race between guest threads on a lock-free structure.
+  - Candidates: the reservation emulation (ldarx/stdcx as a 64-bit compare-and-swap of the value is open to ABA), or
+    host scheduling of a guest race the 360 never loses. Not seen yet on the Switch or in the emulator.
+
+## 22. The Switch's "Game" post-processing precision read back NCAA's night map: pale night helmets
+
+- **Tag:** NCAA-ONLY (the rect readback is this port's; the precision key is Renut's). **Status:** fix in (build
+  34, `ncaa14_readback_post_targets`, default false); the PC checked; the Switch pending.
+- **What:**
+  - `renut_post_process_precision` is "High" by default (the PC) and "Game" in app/ncaa14_switch_defaults.toml.
+    At "High" every single-sampled 8_8_8_8 colour target of half the screen or less is R16G16B16A16_UNORM
+    (graphics_options.cpp SurfaceColorFormat), so its resolve destinations take that format and the rect readback
+    (finding 17's, RGBA8 only) never takes them. At "Game" they stay RGBA8 and are read back.
+  - Among them a night 256x256 map: two destinations resolved in turn (pages 0D9A6 and 0D60E), then a 7-level chain
+    (levels 1-6 into a header whose memory is the first one's). Read back into guest memory, the field players'
+    night helmets came out pale white-pink (the sideline players' right).
+  - The PC at "Game": game1 and game3 pale; game2 (256x256, 1x1 and 32x32 left out, `ncaa14_readback_skip_sizes`)
+    right; game4 (256x256 only left out) right; game5 (1x1 and 32x32 only) pale.
+  - The emulator's readback list had exactly these extra destinations (256x256 levels 0-6, 1x1, 32x32) against the
+    PC's (nx20 against race1). The race test (`ncaa14_resolve_waits_readback`) did not change the emulator (nx20).
+  - Why the readback spoils it (an install or alias fault, or the texture taken again from guest memory) is not
+    found. Only the GPU reads these maps; the CPU's composites come from larger targets.
+- **Fix:** a resolve whose source is such a target is not rect-read-back, whatever the precision: what the PC at
+  "High" does. `ncaa14_readback_post_targets = true` reads them back as before. The resolve itself and the
+  hand-over refusal are unchanged (they are still copied on the host, as on the PC).
+- **Not explained by it:** the missing facemasks in the emulator and on the console (the PC at "Game" kept them), and
+  the PC's own intermittent white helmets at "High" (dl_pc, cap30).
