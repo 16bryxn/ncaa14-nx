@@ -20341,26 +20341,50 @@ bool ScreenDerivedSize(u32 w, u32 h) {
       return true;
   return false;
 }
+// Resolved in each of the last kRectReadbackStreak frames: a target of every frame, the GPU's (NCAA's crowd
+// textures, about 1 MB a frame); its readbacks stop. The game's start makes all its composites in about 35 frames.
+// Counted once a frame (a second call in the same frame changes nothing): from the readback's queue and from the
+// colour hand-over's question below, so a destination the hand-over takes keeps its streak.
+bool RectStreakHeldLocked(const HostTexture *dest, u32 level) {
+  const u64 key = u64(dest->base_page) << 4 | (level & 15u);  // its memory (one header takes many in turn)
+  RectStreak &st = g_rect_streaks[key];
+  if (st.last_frame + 1 == g_readback_frames)
+    ++st.frames;
+  else if (st.last_frame != g_readback_frames)
+    st.frames = 0;
+  st.last_frame = g_readback_frames;
+  return st.frames >= kRectReadbackStreak;
+}
+// ncaa14-nx (2026-12-08, console run 1: no facemasks, pale night helmets; the emulator the same, the PC right): would a
+// resolve into dest's level 0 be read back? The deko3d colour hand-over (banjo_deko3d_color_handover, deko3d only:
+// 3200 resolves a 10 s window on the console, none on the PC) leaves a whole resolve in the target's image and returns
+// before QueueResolveReadbackLocked, so a destination it took never reached guest memory, and NCAA's CPU made its DXT
+// textures from what the memory held before. HandOverResolveLocked asks this and copies such a destination instead.
+// The destination's kind as RectReadbackDestination, without its hand-over state (a destination handed over before
+// asks again), and the readback's own rules: not a screen size, not a streak of every frame.
+uint64_t g_rect_handover_refused = 0;
+bool RectReadbackWantedLocked(const HostTexture *d) {
+  static const bool on = REXCVAR_GET(ncaa14_resolve_readback);
+  if (!on || !d || !d->texture || d->dimension != TextureDimension::Tex2D || d->stacked ||
+      d->guest_format != GpuTextureFormat::Fmt8_8_8_8 || d->host_format != plume::RenderFormat::R8G8B8A8_UNORM ||
+      d->scale.Factor() != 1.0f || !d->base_page)
+    return false;
+  if (ScreenDerivedSize(d->width, d->height) || RectStreakHeldLocked(d, 0))
+    return false;
+  if (IsDeko3D())
+    ++g_rect_handover_refused;
+  return true;
+}
 void QueueRectReadbackLocked(VideoState &s, HostTexture *dest, u32 level, i32 x, i32 y, u32 w, u32 h) {
   if (ScreenDerivedSize(dest->width, dest->height)) {
     ++g_rect_readbacks_screen;
     return;
   }
-  // Resolved in each of the last kRectReadbackStreak frames: a target of every frame, the GPU's (NCAA's crowd
-  // textures, about 1 MB a frame); its readbacks stop. The game's start makes all its composites in about 35 frames.
-  const u64 key = u64(dest->base_page) << 4 | (level & 15u);  // its memory (one header takes many in turn)
-  {
-    RectStreak &st = g_rect_streaks[key];
-    if (st.last_frame + 1 == g_readback_frames)
-      ++st.frames;
-    else if (st.last_frame != g_readback_frames)
-      st.frames = 0;
-    st.last_frame = g_readback_frames;
-    if (st.frames >= kRectReadbackStreak) {
-      ++g_rect_readbacks_streak;
-      return;
-    }
+  if (RectStreakHeldLocked(dest, level)) {
+    ++g_rect_readbacks_streak;
+    return;
   }
+  const u64 key = u64(dest->base_page) << 4 | (level & 15u);  // the census below
   // The level's own image (ncaa14_resolve_levels), else level 0's corner, where the resolve was written.
   static const bool levels = REXCVAR_QUERY(bool, ncaa14_resolve_levels);
   if (levels && level >= dest->mip_levels)
@@ -20379,8 +20403,15 @@ void QueueRectReadbackLocked(VideoState &s, HostTexture *dest, u32 level, i32 x,
     return;
   }
   plume::RenderBuffer *&buffer = g_rect_readback_buffer[s.frame];
+  // ncaa14-nx (2026-12-08, console run 1): CPU-cached, as the memexport readback (draw.cpp's HOST_CACHED one). Without
+  // the flag deko3d makes a readback buffer CPU-uncached, and the install read up to 19 MB a frame from it a 4-byte load
+  // at a time: CompleteRectReadbacksLocked was 20 % of the render thread's samples in the console's readback bursts.
+  // Its map(readRange) drops the range's cache lines first (plume_deko3d.cpp), so the reads see what the GPU wrote.
   if (!buffer)
-    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kRectReadbackBytes)).release();
+    buffer = s.device
+                 ->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kRectReadbackBytes,
+                                                                        plume::RenderBufferFlag::HOST_CACHED))
+                 .release();
   if (!buffer)
     return;
   RectReadback r{};
@@ -20413,6 +20444,128 @@ void QueueRectReadbackLocked(VideoState &s, HostTexture *dest, u32 level, i32 x,
   g_bound.framebuffer = nullptr;  // the copy ends any render pass
   g_rect_readbacks[s.frame].push_back(r);
 }
+// ncaa14-nx (2026-12-08, console run 1: the install was 20 % of the render thread in the readback bursts): a rect's
+// texels into guest memory. The value of each: red and blue exchanged where the view exchanges them, then the fetch's
+// endian swap; both chosen once a rect (template arguments), not at every texel. Tiled: 4 texels from a multiple of 4
+// are 16 bytes in a row of the 360's tiling (TiledOffset2D at 4 bytes a texel: (x & 3) moves only bits 2-3 of the
+// offset), so one offset a group of 4 and a 16-byte store; a rect's ragged ends texel by texel. Linear: the row's run at
+// once. The same bytes land where the texel-by-texel loop put them (ncaa14_readback_verify checks every one).
+REXCVAR_DEFINE_BOOL(ncaa14_readback_verify, false, "Banjo/Renut",
+                    "ncaa14-nx diagnostic: after each resolve readback's install, every texel read again from guest "
+                    "memory and compared with the texel-by-texel formula (TiledOffset2D); mismatches logged and counted "
+                    "in the 10 s line")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool RectReadbackVerifyOn() {
+  static const bool on = REXCVAR_GET(ncaa14_readback_verify);
+  return on;
+}
+uint64_t g_rect_verify_texels = 0, g_rect_verify_bad = 0;
+uint64_t g_rect_install_ns_window = 0, g_rect_install_ns_frame = 0, g_rect_install_ns_frame_max = 0;
+template <u32 kEndian, bool kSwap>
+inline u32 RectTexel(u32 v) {
+  if constexpr (kSwap)
+    v = (v & 0xFF00FF00u) | ((v & 0xFFu) << 16) | ((v >> 16) & 0xFFu);
+  if constexpr (kEndian == 1)
+    v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);  // 8in16
+  else if constexpr (kEndian == 2)
+    v = __builtin_bswap32(v);  // 8in32
+  else if constexpr (kEndian == 3)
+    v = (v << 16) | (v >> 16);  // 16in32
+  return v;
+}
+u32 RectTexelAny(u32 v, bool swap, u32 endian) {
+  if (swap)
+    v = (v & 0xFF00FF00u) | ((v & 0xFFu) << 16) | ((v >> 16) & 0xFFu);
+  switch (endian) {
+  case 1: v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu); break;
+  case 2: v = __builtin_bswap32(v); break;
+  case 3: v = (v << 16) | (v >> 16); break;
+  default: break;
+  }
+  return v;
+}
+template <u32 kEndian, bool kSwap>
+void InstallRectReadbackT(const u8 *src, const RectReadback &r, u8 *guest, bool tiled, u32 ox, u32 oy, u32 rows,
+                          u32 pitch) {
+  for (u32 y = 0; y < r.height; ++y) {
+    const u32 ty = r.y + y + oy;
+    if (ty >= rows)
+      break;
+    const u8 *row = src + u64(y) * r.row_texels * 4u;
+    const u32 tx0 = r.x + ox;
+    if (tx0 >= pitch)
+      continue;
+    const u32 n = std::min(r.width, pitch - tx0);  // the texels of the row inside the pitch
+    if (!tiled) {
+      u8 *out = guest + (u64(ty) * pitch + tx0) * 4u;
+      for (u32 x = 0; x < n; ++x) {
+        u32 v;
+        std::memcpy(&v, row + x * 4u, 4);
+        v = RectTexel<kEndian, kSwap>(v);
+        std::memcpy(out + x * 4u, &v, 4);
+      }
+      continue;
+    }
+    u32 x = 0;
+    for (; x < n && ((tx0 + x) & 3u); ++x) {  // up to a multiple of 4
+      u32 v;
+      std::memcpy(&v, row + x * 4u, 4);
+      v = RectTexel<kEndian, kSwap>(v);
+      std::memcpy(guest + TiledOffset2D(tx0 + x, ty, pitch, 2), &v, 4);
+    }
+    for (; x + 4 <= n; x += 4) {
+      u32 v[4];
+      std::memcpy(v, row + x * 4u, 16);
+      for (u32 k = 0; k < 4; ++k)
+        v[k] = RectTexel<kEndian, kSwap>(v[k]);
+      std::memcpy(guest + TiledOffset2D(tx0 + x, ty, pitch, 2), v, 16);
+    }
+    for (; x < n; ++x) {
+      u32 v;
+      std::memcpy(&v, row + x * 4u, 4);
+      v = RectTexel<kEndian, kSwap>(v);
+      std::memcpy(guest + TiledOffset2D(tx0 + x, ty, pitch, 2), &v, 4);
+    }
+  }
+}
+void InstallRectReadback(const u8 *src, const RectReadback &r, u8 *guest, bool tiled, u32 endian, u32 ox, u32 oy,
+                         u32 rows, u32 pitch) {
+  const bool swap = r.swap_red_blue;
+  switch (endian * 2u + (swap ? 1u : 0u)) {
+  case 0: InstallRectReadbackT<0, false>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  case 1: InstallRectReadbackT<0, true>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  case 2: InstallRectReadbackT<1, false>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  case 3: InstallRectReadbackT<1, true>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  case 4: InstallRectReadbackT<2, false>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  case 5: InstallRectReadbackT<2, true>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  case 6: InstallRectReadbackT<3, false>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  default: InstallRectReadbackT<3, true>(src, r, guest, tiled, ox, oy, rows, pitch); break;
+  }
+}
+// The texel-by-texel loop the install replaced (2026-12-08), as the reference.
+void VerifyRectReadback(const u8 *src, const RectReadback &r, const u8 *guest, bool tiled, u32 endian, u32 ox, u32 oy,
+                        u32 rows, u32 pitch) {
+  for (u32 y = 0; y < r.height; ++y) {
+    const u32 ty = r.y + y + oy;
+    if (ty >= rows)
+      break;
+    const u8 *row = src + u64(y) * r.row_texels * 4u;
+    for (u32 x = 0; x < r.width; ++x) {
+      const u32 tx = r.x + x + ox;
+      if (tx >= pitch)
+        break;
+      u32 v, got;
+      std::memcpy(&v, row + x * 4u, 4);
+      v = RectTexelAny(v, r.swap_red_blue, endian);
+      const u32 at = tiled ? TiledOffset2D(tx, ty, pitch, 2) : (ty * pitch + tx) * 4u;
+      std::memcpy(&got, guest + at, 4);
+      ++g_rect_verify_texels;
+      if (got != v && g_rect_verify_bad++ < 8)
+        RGPU_WARN("[renut] ncaa14_readback_verify: ({},{}) of a {}x{} rect level {} ({}): {:08X} where {:08X} belongs",
+                  tx, ty, r.width, r.height, r.level, tiled ? "tiled" : "linear", got, v);
+    }
+  }
+}
 // In the list's order (the resolves'): a later rect over an earlier one lands last, as on the console.
 uint64_t g_rect_bytes_frame = 0;  // installed since the last frame's end (a fence's settle installs some early)
 uint64_t g_rect_fence_settles = 0;
@@ -20430,25 +20583,44 @@ void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
     g_rect_bytes_window += bytes;
     g_rect_bytes_frame_max = std::max(g_rect_bytes_frame_max, bytes);
     g_rect_frames_with_readback += bytes ? 1 : 0;
+    g_rect_install_ns_frame_max = std::max(g_rect_install_ns_frame_max, g_rect_install_ns_frame);
+    g_rect_install_ns_frame = 0;
     static auto next_log = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     if (const auto now = std::chrono::steady_clock::now(); now >= next_log) {
       next_log = now + std::chrono::seconds(10);
       if (g_rect_bytes_window || g_rect_readbacks_done)
         RGPU_INFO("[renut] resolve readback bytes: {:.2f} MB in the last 10 s ({} frames, {:.1f} KB a frame), the "
                   "most in a frame {:.2f} MB; the game so far {:.2f} MB in {} rects over {} frames of {}; {} "
-                  "fence waits for them (ncaa14_resolve_readback)", double(g_rect_bytes_window) / 1048576.0, g_rect_frames_window,
+                  "fence waits for them (ncaa14_resolve_readback); installing them {:.1f} ms in the last 10 s, the most "
+                  "in a frame {:.2f} ms; colour hand-overs refused for them {}{}", double(g_rect_bytes_window) / 1048576.0, g_rect_frames_window,
                   g_rect_frames_window ? double(g_rect_bytes_window) / 1024.0 / double(g_rect_frames_window) : 0.0,
                   double(g_rect_bytes_frame_max) / 1048576.0, double(g_rect_bytes_total) / 1048576.0,
                   g_rect_readbacks_done + list.size(), g_rect_frames_with_readback, g_readback_frames,
-                  g_rect_fence_settles);
+                  g_rect_fence_settles, double(g_rect_install_ns_window) / 1e6,
+                  double(g_rect_install_ns_frame_max) / 1e6, g_rect_handover_refused,
+                  RectReadbackVerifyOn() ? fmt::format("; verify: {} texels checked, {} differ", g_rect_verify_texels,
+                                                       g_rect_verify_bad)
+                                         : std::string());
       g_rect_bytes_window = 0;
       g_rect_frames_window = 0;
+      g_rect_install_ns_window = 0;
+      g_rect_install_ns_frame_max = 0;
     }
   }
   if (list.empty())
     return;
   plume::RenderBuffer *buffer = g_rect_readback_buffer[slot];
   const plume::RenderRange range(0, g_rect_readback_used[slot]);
+  const auto install_start = std::chrono::steady_clock::now();
+  struct InstallTimer {  // the map (its cache-line drop), the installs and the unmap
+    std::chrono::steady_clock::time_point start;
+    ~InstallTimer() {
+      const uint64_t ns = uint64_t(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+      g_rect_install_ns_window += ns;
+      g_rect_install_ns_frame += ns;
+    }
+  } install_timer{install_start};
   if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
     for (const RectReadback &r : list) {
       TextureFetch fetch;
@@ -20462,29 +20634,9 @@ void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
         continue;
       const u32 ox = layout.in_tail ? layout.tail_x_blocks : 0u, oy = layout.in_tail ? layout.tail_y_blocks : 0u;
       const u32 rows = layout.height ? layout.height : ~0u;
-      for (u32 y = 0; y < r.height; ++y) {
-        const u32 ty = r.y + y + oy;
-        if (ty >= rows)
-          break;
-        const u8 *row = data + r.offset + u64(y) * r.row_texels * 4u;
-        for (u32 x = 0; x < r.width; ++x) {
-          const u32 tx = r.x + x + ox;
-          if (tx >= layout.pitch_texels)
-            break;
-          u32 v;
-          std::memcpy(&v, row + x * 4u, 4);
-          if (r.swap_red_blue)
-            v = (v & 0xFF00FF00u) | ((v & 0xFFu) << 16) | ((v >> 16) & 0xFFu);
-          switch (endian) {
-          case 1: v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu); break;  // 8in16
-          case 2: v = __builtin_bswap32(v); break;                                // 8in32
-          case 3: v = (v << 16) | (v >> 16); break;                               // 16in32
-          default: break;
-          }
-          const u32 at = tiled ? TiledOffset2D(tx, ty, layout.pitch_texels, 2) : (ty * layout.pitch_texels + tx) * 4u;
-          std::memcpy(guest + at, &v, 4);
-        }
-      }
+      InstallRectReadback(data + r.offset, r, guest, tiled, endian, ox, oy, rows, layout.pitch_texels);
+      if (RectReadbackVerifyOn())
+        VerifyRectReadback(data + r.offset, r, guest, tiled, endian, ox, oy, rows, layout.pitch_texels);
       if (g_rect_readbacks_done++ < 16 || (g_rect_readbacks_done & 0x3FF) == 0) {
         u32 first;
         std::memcpy(&first, data + r.offset, 4);
@@ -22708,7 +22860,8 @@ bool HandOverResolveLocked(HostSurface *s, HostTexture *d, const ClearRect &src,
                                       ResolveCopyPossible(s, d) &&
                                       !(IsFixed16Surface(s) && banjo::renut_gpu::Fixed16ClampOn()) &&  // its resolve clamps
                                       !(S4ep2ResolveClamp7e3On() && S4ep2Is7e3Surface(s)) &&  // S4ep2-XBLA-nx: so does this
-                                      !detail::ReadbackDestination(d);  // the CPU reads it (sasrt_renut_resolve_readback)
+                                      !detail::ReadbackDestination(d) &&  // the CPU reads it (sasrt_renut_resolve_readback)
+                                      !detail::RectReadbackWantedLocked(d);  // ncaa14-nx: so does it (the rect readback)
   // Port 466: a target that lost one is drawn from now on (colour and depth); a colour destination no resolve has
   // written yet is drawn once first.
   if (kind_on) {

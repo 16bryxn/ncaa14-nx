@@ -395,3 +395,44 @@ data), which the PC Renut build compiles.
     Time-boxed: the console run decides.
 - Console test package: out/console_pkg/run1 (README.txt there; NRO of commit 2746ed5e, the prebuilt DKSH cache
   from the emulator's pipeline list, the test toml). Logs come back to out/console_runs/run1.
+
+## Console run 1 (2026-12-08 18:19-18:35; handheld, sys-clk global profile 1785/768/1600)
+
+- The user: menus 60 fps; in play the overlay about 30, but **the game plays in slow motion while players move**;
+  night stands lit; helmets pale and **no facemasks** at night (as in the emulator); a day game had the right helmet
+  colours but no facemasks either; no crash. So the facemasks and the night helmets are real deko3d-build bugs.
+- Measured clocks (clkrst, rex_profile.log): CPU 1785, **GPU 614.4** (not the 768 set), memory 1600; SoC 42 C. The
+  log says handheld throughout (appletGetOperationMode; npad handheld). The app's apm asks for 0x92220008 (GPU 460,
+  EMC 1331) at start and gives the memory up to sys-clk after 3 tries.
+- 10 s reports in play (two games, 18:21:43-18:29:24 and 18:30:34-18:33:04): 22-31 game frames a second (mean about
+  26), render thread busy 20-26 ms a frame, GPU 16-18 ms (27-31 ms in the slow windows). Slow windows (15-19 fps)
+  are exactly the ones with 118-195 MB of resolve readback in 10 s; windows without readback run 28-33 fps.
+- CPU (rex_profile.log, real CPU time): the process may use 3 cores (mask 0x7) and uses **all three: 290-303 %** in
+  play. 7-8 threads at 10 % or more: renut render 56-74 % (core 1, priority 0x2C, above the game's 0x3B), the two
+  XT@82FFA450#673 game threads 45-70 % each, #B4A 20-40 %, three workers (#906, #B0A, #8C7) 15-25 % each.
+- The thread that calls D3DDevice_Swap and records the draws (the sampling profiler's "main"; NCAA's main loop):
+  75-88 % of its samples working in play, so mostly CPU-bound, but its real CPU share is 50-60 %: the cores are
+  oversubscribed and it waits for one. In the readback windows it is also blocked 15-26 % (reports 6, 11, 17, 20):
+  fence waits in LockResource -> BlockOnFence (the game locking the composite it just resolved) and Swap's
+  frames-ahead limit (the render thread behind). Its own spin waits (sub_82488530 -> sub_82A21FC0) are 2-3 %.
+- The render thread in the readback windows: `CompleteRectReadbacksLocked` 20 % of its samples (report 11), 10 %
+  (report 14). Cause: the rect readback buffer was made without HOST_CACHED, so deko3d gave CPU-uncached memory and the
+  install read up to 19 MB a frame from it 4 bytes at a time (findings 17).
+- The game's frame pacing: the PC plays at about 60 fps (presentation interval 1). If NCAA advances its simulation a
+  fixed step per frame, about 26 fps on the Switch is about half speed while frames still present, which is what the
+  user saw. Not measured yet: run 2 captures the HUD clock every 2 s to compare game seconds with real ones.
+- Emulator route lesson: `A@3r` presses held through a loading screen land on the Play Now carousel and pick the
+  Trainer before the scripted RIGHT (nx4, nx6-nx8). Timed presses (`@0.2`) are dropped by loading screens instead.
+
+### The readback and hand-over fixes on PC (2026-12-08 19:10-19:40; findings 17, 18)
+
+- build_pc_27 (all 413 generated files recompiled: the PCH header changed at 15:30 for findings 16; codegen and
+  post_codegen did not rerun; rexglue.exe relinked, which is not a codegen input) and build_pc_28.
+- rv1: the gr2 route without `--renut_record_heap_mb=16`: guest physical memory ran out at the game's load (792
+  "physical memory not available", then a guest access violation), the known PC case (findings 2), not this change.
+- rv2 (the gr2 route, `--ncaa14_readback_verify=true --renut_record_heap_mb=16`, 300 s, a night game, Mississippi
+  State at Alabama): 274 million installed texels checked, **0 differ**; no memory errors; the field draws.
+- **Open:** in rv2 Alabama's jerseys are black with crimson sleeves (tunnel and field); gr2 (a day game, the build
+  before) had them crimson. The verify cannot see a stale source (both read the same buffer), and on Vulkan the
+  HOST_CACHED flag changes nothing (plume makes every readback buffer HOST_ACCESS_RANDOM). A/B rv3base (build_pc_29,
+  this change stashed, the same route at night) decides whether the night does it or the change.

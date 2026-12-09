@@ -344,3 +344,44 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     parts, the overhang from physical 0. The log says "the view at ... wraps: its last 0x1000 bytes from physical 0".
 - **Checked:** run nx3 (Ryujinx, 300 s): no fault. Intros, title, attract mode and the first-run Favourite Team
   screen.
+
+## 17. The rect readback read CPU-uncached memory on the Switch, a texel at a time
+
+- **Tag:** NCAA-ONLY (this port's `ncaa14_resolve_readback`, findings 7). **Status:** fixed; the install checked on
+  PC (`ncaa14_readback_verify`), the console speed to measure in run 2.
+- **What:**
+  - Console run 1: the windows of 15-19 fps in play are exactly those with 118-195 MB of resolve readback in 10 s
+    (the players' composites made again); the windows without it run 28-33 fps.
+  - In them `CompleteRectReadbacksLocked` is 10-20 % of the render thread's samples (profiler reports 11 and 14), and
+    the game's main thread waits for it: fence waits (LockResource -> BlockOnFence) and Swap's frames-ahead limit,
+    15-26 % of its time.
+  - The readback buffer was made without `HOST_CACHED`, so plume's deko3d back end gave it CPU-uncached memory, and
+    the install read it 4 bytes at a time, with the tiling formula, the red/blue exchange and the endian switch per
+    texel.
+- **Fix (app code, render/draw.cpp):**
+  - The buffer is `HOST_CACHED`, as the memexport readback is; deko3d's `map(readRange)` drops the range's cache lines
+    first, so the reads see the GPU's writes.
+  - The install writes 4 texels from a multiple of 4 as one 16-byte store (in the 360's 2D tiling at 4 bytes a texel
+    they are contiguous: `x & 3` moves only bits 2-3 of the offset), one `TiledOffset2D` a group; linear rows at
+    once; the exchange and the endian swap chosen once a rect (template arguments).
+  - `ncaa14_readback_verify` (off) reads every installed texel back and compares it with the old texel-by-texel
+    formula. The 10 s readback line now gives the install's ms (the last 10 s and the most in a frame).
+
+## 18. The deko3d colour hand-over left out the rect readback: no facemasks, pale night helmets
+
+- **Tag:** NCAA-ONLY (the interaction of this port's readback with the base's deko3d hand-over). **Status:** fixed,
+  not checked yet: the hand-over exists only on deko3d (the console run 2 decides).
+- **What:**
+  - Console run 1 and the emulator (nx9): no facemasks on either team, day and night; the helmets pale at night. The
+    PC draws crimson helmets and grey facemasks.
+  - `banjo_deko3d_color_handover` (deko3d only) leaves a whole resolve into a same-size, single-level texture in the
+    target's image instead of copying it: 3200 such resolves a 10 s window on the console, none on the PC.
+  - `HandOverResolveLocked` returns before `QueueResolveReadbackLocked`, so a destination it took never reached guest
+    memory, and NCAA's CPU made its DXT textures from what the memory held before. It already refused the 1x1
+    readback's destinations (`detail::ReadbackDestination`), not the rect readback's. With `renut_handover_seed_dest`
+    the first resolve into a destination is drawn (and read back), the later ones handed over: right once, stale
+    after.
+- **Fix:** the hand-over refuses a destination the rect readback would read back (`RectReadbackWantedLocked`: a 2D
+  8_8_8_8 one at 1x, not a screen size, not resolved in each of the last 60 frames). It is copied and read back as on
+  the PC. A destination the hand-over takes keeps its every-frame streak, so the crowd's targets stay handed over. The
+  count is in the 10 s readback line ("colour hand-overs refused for them").
