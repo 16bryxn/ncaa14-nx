@@ -24,6 +24,12 @@
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/thread_state.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
 namespace rex::runtime {
 
 namespace {
@@ -46,7 +52,42 @@ REXCVAR_DEFINE_BOOL(s4ep2_bad_call_registers, true, "Kernel",
                     "r30, r31 as the context holds them before the stop (S4ep2-XBLA-nx). false: the stop alone, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// ncaa14-nx (2026-12-09, docs/findings.md 21): NCAA's work-item runner (sub_82A23300) calls the item's function at +8
+// and then stores 0 there. Now and then an item reaches it a second time with +8 already 0 (a guest race the port's
+// host timing loses; 4 of about 20 PC runs in play): the call through 0 stopped the game. At the listed return
+// addresses a call to guest address 0 is skipped instead (the item has run; the code after the call clears +8 again
+// and drops the owner's count, as after a real call), and logged. Empty: every bad call stops the game, as before.
+REXCVAR_DEFINE_STRING(ncaa14_null_call_skip_lrs, "82A233B8", "Kernel",
+                      "Return addresses (hex, comma-separated) at which a guest call to address 0 is skipped and "
+                      "logged rather than stopping the game (NCAA's work-item runner, findings 21). Empty: off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+static bool NullCallSkipped(PPCContext& ctx) {
+  if (ctx.last_indirect_target != 0) return false;
+  static const std::vector<uint32_t> lrs = [] {
+    std::vector<uint32_t> out;
+    const std::string text = REXCVAR_GET(ncaa14_null_call_skip_lrs);
+    size_t at = 0;
+    while (at < text.size()) {
+      size_t end = text.find_first_of(",; ", at);
+      if (end == std::string::npos) end = text.size();
+      if (end > at) out.push_back(uint32_t(std::strtoul(text.substr(at, end - at).c_str(), nullptr, 16)));
+      at = end + 1;
+    }
+    return out;
+  }();
+  const uint32_t lr = uint32_t(ctx.lr);
+  if (std::find(lrs.begin(), lrs.end(), lr) == lrs.end()) return false;
+  static std::atomic<uint32_t> count{0};
+  const uint32_t n = count.fetch_add(1, std::memory_order_relaxed) + 1;
+  if ((n & (n - 1)) == 0)
+    REXLOG_WARN("[bad call] a call to 0 at lr {:08X} skipped (r31 {:08X}; {} so far; ncaa14_null_call_skip_lrs)", lr,
+                ctx.r31.u32, n);
+  return true;
+}
+
 static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
+  if (NullCallSkipped(ctx)) return;
   static const bool registers = REXCVAR_GET(s4ep2_bad_call_registers);
   if (registers && base) {
     REXLOG_ERROR("[bad call] target {:08X} lr {:08X} ctr {:08X} r1 {:08X} r3 {:08X} r4 {:08X} r5 {:08X} r9 {:08X} "

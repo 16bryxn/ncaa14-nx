@@ -729,3 +729,30 @@ data), which the PC Renut build compiles.
   (the render loop waits for F8000174 every frame), yet the live play's game clock ran at about 1.0x (5:00 at 279 s,
   4:53 at 285 s); only the play-call screen's play clock slowed (30 to 05 over 37 s, 0.68x, as cap20). So a low frame
   rate does not make live plays slow on the PC, and the console's 0.36x at 36-47 fps must come from something else.
+- aff3 (the whole process held to logical cores 0 and 2 from 245 s, scratch affinity.py): 57-60 fps in play. The
+  busy shares above are mostly polling that gives way.
+- aff1 (one logical core from 245 s): 36-49 fps (the console's 33-47), and the live play slow: the game clock 4:56 at
+  280 s to 4:49 at 290 s (0.7x), the pre-snap play clock 25 to 09 over 21 s (0.76x). This is the console's symptom
+  on the PC: game time slower than real time at about 40 frames a second. Since thr1 (the render loop at 20 fps
+  through F8000174) kept real time, some other starved thread sets the game's speed.
+- prof2 and aff2 stopped at finding 21's crash (lr 82A233B8, at 170 s and 210 s): 2 of 8 PC runs today.
+- Build 50 (the finding 21 guard) and threads throttled one at a time during live play (scratch throttle_fn.py,
+  suspended 15 of every 20 ms from 250 s for 90 s; a route with A presses to 335 s):
+  - thr7 F800013C (found by sub_82BE6E90 on its stack): 59-60 fps, the live play 1.0x (4:36 at 304 s to 4:19 at 320 s).
+  - thr8: no thread named "GPU VSync": the game never registers a vblank callback (renut's CreateDevice replaces the
+    device init), so there is no guest vblank. thr9 rex::thread::TimerQueue: 1.0x. thr10 Kernel Dispatch: 1.0x.
+  - thr11 the host audio output (SDLAudioP31) and the XMA Decoder together: 1.0x.
+  - thr12 the render loop F8000178 itself (12 of 20 ms): 30-33 fps, the live play 1.0x (4:41 at 295 s to 4:25 at
+    312 s) and the pre-snap play clock 1.0x. The frames' waits: none in Swap's frames-ahead limit.
+  - thr13 renut render (12 of 20 ms): 58-60 fps (it is busy about 5 ms a frame), 1.0x.
+  - The guest clock (mftb and KeQueryPerformanceCounter: sdk/src/core/clock.cpp) and KeTimeStampBundle's tick
+    (QueryGuestUptimeMillis on a 1 ms timer) are both real time; nothing in the port pauses them.
+- What the slow runs have in common: aff1's slowest frames are 69 of 89 ms in Swap's frames-ahead wait (the game
+  thread waiting for the render thread to finish the previous frame); the emulator (nx27) waits there 300-770 ms a
+  second. thr1 and thr12, slow on the CPU side, never wait there and keep real time.
+- thr14 (`--rr6_diag_render_delay_ms=22`: each frame's render work starts 22 ms late, no CPU starvation): 33-39 fps,
+  every frame waiting 21-27 ms in the frames-ahead limit, and the pre-snap play clock 15 to 05 over 17 s: 0.59x,
+  that is 1/60 s a frame at 35 fps. thr12 at 31 fps without those waits ran 1.0x. So **the game loses time when it
+  is held in Swap's frames-ahead wait (renderer-bound), not when its own threads are slow.** The frame limiter's
+  sleep in the same Swap hook (cap20) is counted (0.67x = 1/30 a frame at 20 fps), so it is not "time inside Swap
+  is not counted"; something the game sees differs while the previous frame is unfinished. Not found yet.

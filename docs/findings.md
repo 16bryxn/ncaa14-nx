@@ -425,7 +425,8 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 21. A guest work item called with its callback already cleared (82A233B8): an intermittent crash in play on the PC
 
-- **Tag:** NCAA-ONLY. **Status:** found; read (2026-12-09), not fixed.
+- **Tag:** NCAA-ONLY. **Status:** guarded (build 50, `ncaa14_null_call_skip_lrs`, default "82A233B8"): the race
+  itself is not fixed. Not hit in build 50's 7 PC runs (thr7-thr14), so the guard is built but not yet seen working.
 - **What:**
   - off1 (build 32, 2026-12-08 22:14, at 213 s in play) and rv2 (19:25): `[bad call] target 00000000 lr 82A233B8`,
     then `[FATAL] Call to invalid or unregistered function at guest address 0x00000000`. Two of about ten PC runs on
@@ -445,6 +446,12 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     have to change the game's own ordering (for example the store of 0 made conditional on the run count it saw),
     which needs the arming side read first. The `[bad call]` line's ctr is stale (the recompiled bctrl calls through
     r11 without updating ctx.ctr): 8247E820 is the previous item's function, not the failing one.
+- **Guard (2026-12-09, build 50; sdk/src/system/function_dispatcher.cpp, `ncaa14_null_call_skip_lrs`):** a call to
+  guest address 0 whose return address is in the list (hex, comma-separated; "82A233B8" by default, "" turns it
+  off) returns at once instead of the fatal trap. That is what the second run would have done had it read +8 after
+  the first run's store of 0 a moment later: nothing (+8 is 0, so there is nothing to call). The caller then stores
+  0 into +8 again and goes on. Logged as `[bad call] a call to 0 at lr ... skipped` at the 1st, 2nd, 4th, 8th...
+  time. Only an exact target of 0 from a listed site is skipped; every other bad call still stops the game.
 
 ## 22. The Switch's "Game" post-processing precision read back NCAA's night map: pale night helmets
 
