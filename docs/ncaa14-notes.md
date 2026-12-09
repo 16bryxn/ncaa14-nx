@@ -773,3 +773,21 @@ data), which the PC Renut build compiles.
   a kickoff return): the four loops at their rates in the menus; in the game the 60 Hz sim 44-57 ticks a second,
   the render loop 7-24, the 30 Hz loop 3-20 (finding 26). No `[bad call]` line. Stopped at 1030 s (its own process;
   the SD's toml put back, live_input.txt emptied).
+
+## Console package run3 (2026-12-09 afternoon)
+
+- The user's decision on the helmets: speed first; the default stays (crimson shells, no reflection); proper
+  reflections come right after the speed work shows results (finding 24's "Not done" has why the readback version
+  looked pinkish-grey and what to check).
+- out/console_pkg/run3 (README.txt there): Switch build 27's NRO (md5 2065ee23...; code as b661672d), run 2's toml plus
+  `ncaa14_loop_report = true` and captures every 10 s (at most 150 a launch), ncaa14-nx.elf (app/out/switch/renut).
+- A fresh DKSH cache (finding 23 changed the vertex layouts): tools/pipeline_list_merge.py of the emulator SD's list
+  (1291 records, through nx28) and console runs 2 and 1 (83 and 0 new): 1374 records; tools/deko3d_variant_cache.py
+  `--generic --shipped-only` with run 2's and nx27/nx28's renut logs as `--runtime-log`, no `--merge` (PRMT on, the
+  console's flavour): 1515 variants, 0 failed, 9.0 MB; tools/deko3d_cache_index.py wrote and checked the .idx.
+  Inputs in out/deko3d_cache_in3, log out/deko3d_cache_3.log. The GLSL (out/deko3d_shaders/glsl_opt) is the one the
+  NRO's deko3d_glsl.bin was made from (2026-12-08 06:26), the tag uam110-sw8-bnx6 as kCacheTag.
+- The README asks to delete the SD's old pipeline_list.bin (run 2's layouts) and plans two launches: pass A at
+  1785 MHz (sys-clk), pass B at 1963 MHz (Horizon OC), each a night Exhibition after the slow first load and a day
+  one, handheld. Logs: renut_001.log (A) and renut_002.log (B); the loop lines follow each 10 s "[renut] ... game
+  frames" line. Results come back to out/console_runs/run3.

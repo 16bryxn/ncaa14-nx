@@ -533,8 +533,20 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   facemasks (its real helmet). 12:30 PM, LSU at Alabama: the tunnel, the Impact Player close-up and the field have
   crimson and gold, facemasks on. The zero rects were queued at both loads. The emulator's loads are slow (the case
   that made nx26 white).
-- **Not done (the user's decision):** the console's own picture would have the stadium reflection (the env render
-  read back and compressed). The port's render read back gives the shells a grey sky sheen (g_on).
+- **Not done (the user's decision, 2026-12-09):** the faithful look (the env render read back and compressed: the
+  stadium reflection the console's own picture has) is wanted, but after the speed work (finding 26) shows results.
+  Until then the default stays: crimson shells, no reflection. The readback version (g_on:
+  `renut_post_process_precision = Game`, `ncaa14_readback_post_targets = true`) looked pinkish-grey. Why:
+  - The shell adds env.rgb squared times a Fresnel term to its crimson base.
+  - The cube read back holds the whole environment, and most of it is a bright grey night sky.
+  - So the sheen is nearly uniform light grey over every shell, and over crimson that reads as pink.
+
+  Not settled: whether that strength is right. To check when the work is taken up:
+  - the readback's colour conversion against a Xenos resolve of that target (format, gamma, exponent bias): a
+    brighter-than-real environment gives a stronger sheen;
+  - the 7-level chain whose levels 1-6 resolve into memory that aliases the first destination (finding 22): read back
+    in the wrong order, the CPU compresses a mix of levels;
+  - a reference picture of the Xbox 360's own close-up shells.
 
 ## 25. A timed input script cannot follow the emulator's menus: presses sent live instead
 
