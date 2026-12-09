@@ -66,6 +66,49 @@
 
 // banjo-nx (2026-10-20, from sa2-nx): the SDK's Switch core layout (sdk/src/system/xthread.cpp).
 extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_mask, int others_preferred);
+
+#if REX_PLATFORM_SWITCH
+// ncaa14-nx (2026-12-08, console run 1): NCAA's main loop (the thread that calls Swap) is one of two guest threads named
+// "XT@82FFA450#..." (82FFA450 is the CRT's thread wrapper, the rest a host address that changes every run), so no
+// switch_thread_cores / switch_thread_priorities prefix can pick it out. Run 1 had it at 50-60 % of a core with 3 cores
+// saturated and "renut render" (0x2C) above it (0x3B). Here the thread that swaps takes the profiler name "NCAA swap",
+// which applies those keys' "NCAA swap=..." entries to it alone (RexSwitchPerfSetThreadName ->
+// RexSwitchApplyNamedPriority, the calling thread only, no other thread re-masked: banjo_renut_core_layout's
+// re-masking hung Ryujinx). When another thread takes over the swaps (30 in a row), the old one is renamed "NCAA was
+// swap" (its own entries: back to the game threads' mask and priority) and the new one placed. Without entries for
+// those names nothing changes but the profiler's row name. Timing only.
+extern "C" void RexSwitchPerfSetThreadName(uint32_t handle, const char *name);
+extern "C" unsigned RexSwitchCurrentThreadHandle(void);
+extern "C" unsigned RexSwitchCurrentThreadCoreMask(void);
+extern "C" int RexSwitchCurrentThreadPriority(void);
+namespace {
+void NcaaPlaceSwapThread() {
+  static unsigned placed = 0, candidate = 0, streak = 0, changes = 0;
+  const unsigned self = RexSwitchCurrentThreadHandle();
+  if (self == 0 || self == placed) {
+    candidate = 0;
+    return;
+  }
+  if (placed != 0) {  // another thread swapped: placed only after 30 swaps in a row
+    if (self != candidate) {
+      candidate = self;
+      streak = 0;
+    }
+    if (++streak < 30) return;
+    RexSwitchPerfSetThreadName(placed, "NCAA was swap");
+  }
+  RexSwitchPerfSetThreadName(self, "NCAA swap");
+  ++changes;
+  if (changes <= 8)
+    RGPU_INFO("[ncaa14] the swapping thread {:08X} named \"NCAA swap\" (change {}): core mask {:#x}, priority {:#x}"
+              "{}", self, changes, RexSwitchCurrentThreadCoreMask(), RexSwitchCurrentThreadPriority(),
+              placed != 0 ? fmt::format("; the thread before, {:08X}, now \"NCAA was swap\"", placed) : std::string());
+  placed = self;
+  candidate = 0;
+  streak = 0;
+}
+}  // namespace
+#endif
 void renutFrameLimit();  // katamari_keys.cpp: the player's frame_cap
 void renutSetPresentationInterval(uint32_t interval);  // katamari_keys.cpp (pgr3-nx): frame_cap "Game"
 extern std::atomic<uint64_t> g_banjo_game_frames;  // katamari_keys.cpp: game frames swapped (D3DDevice_Swap_hook)
@@ -1087,6 +1130,9 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
     }
 #endif
   }
+#if REX_PLATFORM_SWITCH
+  NcaaPlaceSwapThread();
+#endif
   renut::frame_stats::OnGameFrame();
   // blur-nx (2026-11-17): the game frames the captures' video waits on (banjo_video_s) and the D3D census reads, counted
   // here rather than in the Present hook (hooks/draw.cpp, which ends in this hook through native::Swap): Blur swaps

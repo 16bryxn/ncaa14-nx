@@ -385,3 +385,15 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   8_8_8_8 one at 1x, not a screen size, not resolved in each of the last 60 frames). It is copied and read back as on
   the PC. A destination the hand-over takes keeps its every-frame streak, so the crowd's targets stay handed over. The
   count is in the 10 s readback line ("colour hand-overs refused for them").
+
+## 19. PC test runs on D3D12 by mistake: black jerseys, empty stands, half-black turf
+
+- **Tag:** TOOLING. **Status:** fixed (tools/run_pc.ps1).
+- **What:**
+  - rv2 and rv3base (2026-12-08 evening) showed Alabama in black jerseys, empty stands and half-black turf. rv3base
+    was the build without findings 17-18, so the change was not the cause.
+  - `renut_gpu_backend` defaults to "d3d12" and run_pc.ps1 passed no back end. gr2 and the user's 14:47 game passed
+    `--renut_gpu_backend=vulkan`. Line 5 of each log tells them apart ("Renderer: D3D12" against "Renderer: Vulkan").
+  - Renut's D3D12 back end is this port's RenderDoc path only (finding 5). What it gets wrong on NCAA is not looked
+    into.
+- **Fix:** run_pc.ps1 takes `-Backend` (default vulkan) and passes `--renut_gpu_backend`.

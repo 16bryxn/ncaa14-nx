@@ -432,7 +432,29 @@ data), which the PC Renut build compiles.
   "physical memory not available", then a guest access violation), the known PC case (findings 2), not this change.
 - rv2 (the gr2 route, `--ncaa14_readback_verify=true --renut_record_heap_mb=16`, 300 s, a night game, Mississippi
   State at Alabama): 274 million installed texels checked, **0 differ**; no memory errors; the field draws.
-- **Open:** in rv2 Alabama's jerseys are black with crimson sleeves (tunnel and field); gr2 (a day game, the build
-  before) had them crimson. The verify cannot see a stale source (both read the same buffer), and on Vulkan the
-  HOST_CACHED flag changes nothing (plume makes every readback buffer HOST_ACCESS_RANDOM). A/B rv3base (build_pc_29,
-  this change stashed, the same route at night) decides whether the night does it or the change.
+- In rv2 Alabama's jerseys were black with crimson sleeves and the stands empty. rv3base (build_pc_29, this change
+  stashed) showed the same black jerseys, empty stands and half-black turf, but had facemasks. **Cause: both runs were
+  on D3D12.** run_pc.ps1 passes no back end and `renut_gpu_backend` defaults to "d3d12"; gr2 and the user's 14:47 game
+  had `--renut_gpu_backend=vulkan` ("Renderer: Vulkan" against "Renderer: D3D12" at line 5 of each log). Neither
+  tonight's change nor the night caused it. D3D12 stays the RenderDoc back end only (findings 5); every PC picture
+  check passes `--renut_gpu_backend=vulkan`. rv2's verify (0 of 274M differ) still holds for the install code, which
+  does not depend on the back end.
+
+### rv4 on Vulkan, the thread placement, console package run2 (2026-12-08 19:36-20:10)
+
+- rv4 (build_pc_30, findings 17-18 in; the gr2 route on Vulkan, `--ncaa14_readback_verify=true`): 175 million
+  installed texels checked, **0 differ**. Alabama crimson, the crowd full, the field's logo, lines and numbers right,
+  the coin toss close-ups right. The log's errors are the usual `cache:` paths (as gr2).
+- The main loop's thread: run 1's two busiest guest threads are both "XT@82FFA450#673..." (82FFA450 is the CRT's
+  thread wrapper; the suffix is a host address that differs each run; the Switch keeps 15 characters). No name prefix
+  picks it out, so `D3DDevice_Swap_hook` names the thread that swaps "NCAA swap" (`NcaaPlaceSwapThread`, hooks/device.cpp,
+  RexSwitchPerfSetThreadName: that thread only, no other re-masked; banjo_renut_core_layout's re-masking hung
+  Ryujinx). Another thread swapping 30 times in a row takes the name over, and the old one becomes "NCAA was swap".
+- Run 2's toml: `switch_thread_cores = "NCAA swap=0x1,NCAA was swap=0xF"`,
+  `switch_thread_priorities = "NCAA swap=0x2E,NCAA was swap=0x3B"`, `banjo_system_core = 2` (the workers may use
+  core 3; audio, the mixer and compiles stay pinned there), `banjo_forwarder_program_id = "05EB4072539DB000"`.
+  That id is what Sphaira's Install Forwarder gives sdmc:/switch/ncaa14-nx/ncaa14-nx.nro (sha256 of the path twice;
+  the same formula gives banjo-nx's 05D6EA1333487000), and the NRO also accepts any Sphaira forwarder of itself.
+  Run 1 started through title takeover (as 010086901543E000): three cores, no NPDM.
+- What run 2 measures: the "NCAA swap" row's CPU % (run 1: 50-64 %, working 75-88 % of its samples), the process
+  core mask in the "[banjo] system core" line (0xF), the scoreboard clock in the 2 s captures against real time.
