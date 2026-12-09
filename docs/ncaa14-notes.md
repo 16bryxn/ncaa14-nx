@@ -698,3 +698,11 @@ data), which the PC Renut build compiles.
     memory (the PC: the destination is R16G16B16A16 at "High" and no rect readback takes it; the Switch: finding 22's
     rule). The CPU compresses what the memory held: zeros after a fast load (crimson), stale grey after a slow one
     (pale to white). The load's speed decides only which allocation the memory had before.
+- nx27 (Switch build 26 = finding 24's fix + `input_script_live`, out/emu_nx27.toml; 2026-12-09 13:15-13:45), driven
+  one press at a time from the newest capture (out/emu_runs/nx27/live_input.txt holds the 45 lines sent):
+  - Exhibition, Auburn at Alabama, Time and Weather set to 8:00 PM. Tunnel (captures 0610-0628 s): Alabama crimson,
+    grey facemasks; Auburn white with the orange and navy stripe, navy facemasks (Auburn's real helmet is white). Field
+    (0779 s) and the pre-snap close-up (0925 s): the same. Zero rects queued at the load (8 log lines at 13:24).
+  - Quit, Exhibition again, LSU at Alabama at 12:30 PM. Tunnel (1458-1500 s): crimson and gold, facemasks. Impact
+    Player (1668 s): crimson, facemasks. Field (1659 s): crimson and gold.
+  - The slow motion as seen: the game clock went 4:59 to 4:56 over about 13-17 s of the kick return (both games).

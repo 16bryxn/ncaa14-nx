@@ -488,7 +488,8 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 ## 24. The helmet shell's reflection map compressed from memory the GPU never wrote: pale shells after slow loads
 
 - **Tag:** NCAA-ONLY (the rect readback and finding 22's rule are this port's). **Status:** fixed (build 49,
-  `ncaa14_post_dest_zero`, default true); the PC checked with the stalled-read repro; the Switch pending.
+  `ncaa14_post_dest_zero`, default true); the PC checked with the stalled-read repro; the Switch checked in the emulator
+  (nx27, Switch build 26: a night and a day Exhibition).
 - **What:**
   - The close-up helmet shell (ps 008DE787CF1D391A) samples a reflection cube, `envMapSampler` (fetch 6: 256x256
     DXT5, 7 levels), and adds env.rgb squared times a Fresnel term. NCAA makes that cube on the CPU, by compressing
@@ -510,5 +511,24 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   land, and fences wait for it the same way. Fast loads are pixel-identical (the memory was zeros already). z_slow
   and z_gslow (the 10 ms stalled-read repro, at "High" and "Game"): crimson shells in the tunnel and on the field;
   the cube all zero in all three runs.
+- **Switch (nx27, the emulator, Switch build 26):** Time of Day set in the game's own options. 8:00 PM, Auburn at
+  Alabama: the tunnel and the field have Alabama crimson with grey facemasks, Auburn white with its stripe and navy
+  facemasks (its real helmet). 12:30 PM, LSU at Alabama: the tunnel, the Impact Player close-up and the field have
+  crimson and gold, facemasks on. The zero rects were queued at both loads. The emulator's loads are slow (the case
+  that made nx26 white).
 - **Not done (the user's decision):** the console's own picture would have the stadium reflection (the env render
   read back and compressed). The port's render read back gives the shells a grey sky sheen (g_on).
+
+## 25. A timed input script cannot follow the emulator's menus: presses sent live instead
+
+- **Tag:** SDK (rexglue's input_script; any port's test routes). **Status:** added (Switch build 26,
+  `input_script_live`, default empty).
+- **What:** an `input_script` route is timed in seconds from the first pad read. In the emulator, the menus' timing
+  varies from run to run: nx18 and nx19's main menu took no press until about 170 s, so the presses before then were
+  lost and the rest of the route went to the wrong screens (the Skills Trainer, Ultimate Team).
+- **Added:** `input_script_live = "<file>"`. The file is read twice a second. Each new line is an `input_script` list
+  whose times count from when the line is read (`0:A@3r` presses A now, held for 3 of the game's pad reads). While it
+  is set, user 0 has a pad, as with `input_script`. With the run's captures every 4 s, each press is sent only after
+  the newest capture shows the screen it is meant for (nx27: 45 lines, none missed, no screen skipped). In Ryujinx
+  the file is on the SD's host folder (`sdmc:/switch/ncaa14-nx/live_input.txt`); tools are scratch scripts, not
+  committed.

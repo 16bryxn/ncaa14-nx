@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -63,6 +65,13 @@ REXCVAR_DEFINE_STRING(input_script, "", "Input",
                       "the first at or after its time (at most 2 s): never missed, never carried into the next "
                       "screen (pgr3-nx). While set, user 0 always has a pad "
                       "connected (works minimized, with no controller)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// ncaa14-nx (2026-12-09): presses sent while the game runs, one screenshot at a time (a test route through menus whose
+// timing varies from run to run, the emulator's). Each new line of the file is an input_script list whose times count
+// from the moment the line is read (e.g. '0:A@3r' presses A now). The file is checked twice a second.
+REXCVAR_DEFINE_STRING(input_script_live, "", "Input",
+                      "Test automation: a file whose new lines are input_script lists timed from when they are read "
+                      "('0:A@3r'); while set, user 0 always has a pad connected, as with input_script. Empty: off")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(input_script_sticks, 0, "Input",
                      "Test automation with input_script (banjo-nx 2026-10-23): from this many seconds after the first "
@@ -590,8 +599,64 @@ uint16_t ScriptedButtons(const std::vector<ScriptedPress>& script = InputScript(
   }
   return buttons;
 }
+// ncaa14-nx (2026-12-09, input_script_live): the presses read from the live file so far, their times made absolute.
+std::mutex& LiveMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+std::vector<ScriptedPress>& LivePresses() {
+  static std::vector<ScriptedPress> presses;
+  return presses;
+}
+bool LiveOn() {
+  static const bool on = !REXCVAR_GET(input_script_live).empty();
+  return on;
+}
+// Reads the file's new lines (at most twice a second); the caller holds LiveMutex().
+void PollLiveFile() {
+  static double checked = -1.0;
+  static size_t consumed = 0;
+  const double now = ScriptSeconds();
+  if (checked >= 0.0 && now - checked < 0.5) return;
+  checked = now;
+  std::ifstream file(REXCVAR_GET(input_script_live));
+  if (!file) return;
+  std::string line;
+  size_t index = 0;
+  while (std::getline(file, line)) {
+    if (index++ < consumed) continue;
+    consumed = index;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    std::vector<ScriptedPress> parsed = ParseInputScript(line);
+    for (ScriptedPress& press : parsed) {
+      press.at += now;
+      LivePresses().push_back(press);
+    }
+    REXLOG_INFO("input_script_live: line {} '{}' at {:.1f} s ({} presses)", index, line, now, parsed.size());
+  }
+}
+bool ScriptOn() { return !InputScript().empty() || LiveOn(); }
 // The scripted stick pushes held now (katamari-nx, 2026-11-01); true when one is.
-bool ScriptedStickPushes(X_INPUT_GAMEPAD& pad, const std::vector<ScriptedPress>& script = InputScript()) {
+bool ScriptedStickPushes(X_INPUT_GAMEPAD& pad, const std::vector<ScriptedPress>& script = InputScript());
+// input_script's buttons and the live file's.
+uint16_t AllScriptedButtons(bool read) {
+  uint16_t buttons = ScriptedButtons(InputScript(), read);
+  if (LiveOn()) {
+    std::lock_guard<std::mutex> lock(LiveMutex());
+    PollLiveFile();
+    buttons |= ScriptedButtons(LivePresses(), read);
+  }
+  return buttons;
+}
+bool AllScriptedStickPushes(X_INPUT_GAMEPAD& pad) {
+  bool any = ScriptedStickPushes(pad);
+  if (LiveOn()) {
+    std::lock_guard<std::mutex> lock(LiveMutex());
+    any = ScriptedStickPushes(pad, LivePresses()) || any;
+  }
+  return any;
+}
+bool ScriptedStickPushes(X_INPUT_GAMEPAD& pad, const std::vector<ScriptedPress>& script) {
   const double now = ScriptSeconds();
   bool any = false;
   for (const ScriptedPress& press : script) {
@@ -613,7 +678,7 @@ bool ScriptedStickPushes(X_INPUT_GAMEPAD& pad, const std::vector<ScriptedPress>&
 X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
                                       X_INPUT_CAPABILITIES* out_caps) {
   SCOPE_profile_cpu_f("hid");
-  if (out_caps && ((user_index == 0 && !InputScript().empty()) ||
+  if (out_caps && ((user_index == 0 && ScriptOn()) ||
                    ScriptOtherConnected(user_index))) {  // input_script (_p2, _p3): a standard pad
     std::memset(out_caps, 0, sizeof(*out_caps));
     out_caps->type = 0x01;      // XINPUT_DEVTYPE_GAMEPAD
@@ -670,8 +735,8 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
   // banjo-nx (2026-10-19, input latency): the late input delay (first read after a Swap) and the latency probe.
   rex::latency::BeforeInputRead();
   rex::latency::NoteInputRead();
-  if (user_index == 0 && !InputScript().empty()) {  // input_script: only the scripted presses
-    const uint16_t buttons = ScriptedButtons(InputScript(), true);
+  if (user_index == 0 && ScriptOn()) {  // input_script (and input_script_live): only the scripted presses
+    const uint16_t buttons = AllScriptedButtons(true);
     static uint32_t packet = 1;
     static uint16_t last = 0;
     if (buttons != last) {
@@ -684,7 +749,7 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
       out_state->gamepad.buttons = buttons;
       ScriptedSticks(out_state->gamepad);  // banjo-nx (2026-10-23)
       static bool was_pushed = false;
-      const bool pushed = ScriptedStickPushes(out_state->gamepad);
+      const bool pushed = AllScriptedStickPushes(out_state->gamepad);
       if (REXCVAR_GET(input_script_sticks) > 0 || pushed || was_pushed)
         out_state->packet_number = ++packet;  // the sticks change at every read (and once more on release)
       was_pushed = pushed;
@@ -800,10 +865,10 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
 X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
                                    X_INPUT_KEYSTROKE* out_keystroke) {
   SCOPE_profile_cpu_f("hid");
-  if ((user_index == 0 || user_index == 0xFF) && !InputScript().empty()) {
+  if ((user_index == 0 || user_index == 0xFF) && ScriptOn()) {
     // input_script: menus read key events; one down / up event per change of the scripted buttons.
     static uint16_t reported = 0;
-    const uint16_t buttons = ScriptedButtons();
+    const uint16_t buttons = AllScriptedButtons(false);
     const uint16_t changed = uint16_t(buttons ^ reported);
     if (!changed) return X_ERROR_EMPTY;
     static const std::pair<uint16_t, uint16_t> kKeys[] = {
