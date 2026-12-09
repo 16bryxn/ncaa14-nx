@@ -70,6 +70,22 @@ REXCVAR_DEFINE_INT32(masseffect_io_warning_ms, 8, "Filesystem",
 REXCVAR_DEFINE_INT32(masseffect_io_us_per_kb, 0, "Filesystem",
                      "Diagnostic (Mac): every NtReadFile sleeps this many microseconds per KiB read after the read, to "
                      "emulate the Switch SD card (~100 = 13 ms per 128 KiB); 0 = off.");
+// ncaa14-nx (2026-12-09, the white helmet shells): the slow loads that gave white shells stalled 10-25 ms on reads of
+// 64 bytes (a cold file cache's seeks), which masseffect_io_us_per_kb (by size) does not make.
+REXCVAR_DEFINE_INT32(ncaa14_io_read_fixed_us, 0, "Filesystem",
+                     "Diagnostic: every NtReadFile sleeps this many microseconds after the read, whatever its size (a "
+                     "seek's stall, as a cold file cache or slow card gives); 0 = off.");
+REXCVAR_DEFINE_BOOL(ncaa14_io_read_stall_before, false, "Filesystem",
+                    "Diagnostic: ncaa14_io_read_fixed_us's sleep before the read (inside it, as a slow device) "
+                    "rather than after it, between the read's completion notice and its status block");
+// ncaa14-nx (2026-12-09, the white helmet shells): XFile::Read told the file's completion ports and signalled the file
+// before NtReadFile wrote the I/O status block (and set the event), so a waiter could wake to the status block as the
+// game left it (STATUS_PENDING written before an overlapped read). NT writes the status block first.
+REXCVAR_DEFINE_BOOL(ncaa14_io_complete_after_iosb, true, "Kernel",
+                    "NtReadFile tells the file's completion ports and signals the file after it has written the I/O "
+                    "status block and set the event, as NT does. false: inside the read, before the status block, as "
+                    "before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(masseffect_io_summary_s, 15, "Filesystem",
                      "How many seconds between [io] summaries (0 = never).");
 // Port 566 (fnv-nx, CypherNoodle/FNV-NX at e9e53ce): see NtCreateFile_entry and rex/filesystem/guest_path_rules.h.
@@ -781,6 +797,9 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
   bool apc_queued = false;
 
   bool signal_event = false;
+  static const bool complete_after_iosb = REXCVAR_GET(ncaa14_io_complete_after_iosb);  // ncaa14-nx
+  X_STATUS read_status = X_STATUS_SUCCESS;
+  uint32_t read_bytes = 0;
   auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
   if (event_handle && !ev) {
     result = X_STATUS_INVALID_HANDLE;
@@ -861,11 +880,20 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       if (auto *pre = g_read_pre_observer.load(std::memory_order_acquire); pre && buffer_length)
         pre(buffer.guest_address(), buffer_length);  // port 549
       const uint64_t io_us_start = NowUs();
+      static const bool stall_before = REXCVAR_GET(ncaa14_io_read_stall_before);
+      const int32_t stall_us = REXCVAR_GET(ncaa14_io_read_fixed_us);
+      if (stall_before && stall_us > 0)
+        std::this_thread::sleep_for(std::chrono::microseconds(stall_us));  // ncaa14-nx: inside the read, as a device
       result = file->Read(buffer.guest_address(), buffer_length,
                           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
-                          &bytes_read, apc_context.guest_address());
+                          &bytes_read, apc_context.guest_address(), /*notify_completion=*/!complete_after_iosb);
+      read_status = result;
+      read_bytes = bytes_read;
       if (const int32_t us_kb = REXCVAR_GET(masseffect_io_us_per_kb); us_kb > 0 && bytes_read) {
         std::this_thread::sleep_for(std::chrono::microseconds(uint64_t(us_kb) * bytes_read / 1024));
+      }
+      if (!stall_before && stall_us > 0) {
+        std::this_thread::sleep_for(std::chrono::microseconds(stall_us));  // ncaa14-nx: a seek's stall, any size
       }
       const uint64_t io_us_end = NowUs();
       NoteRead(io_us_end - io_us_start, bytes_read, file->path(), displacement);
@@ -931,6 +959,11 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
 
   if (ev && signal_event) {
     ev->Set(0, false);
+  }
+  // ncaa14-nx (2026-12-09, ncaa14_io_complete_after_iosb): the completion ports told and the file signalled last, after
+  // the status block and the event, as NT's I/O manager completes a request.
+  if (complete_after_iosb && signal_event && file) {
+    file->CompleteIo(apc_context.guest_address(), read_bytes, read_status);
   }
 
   // Log detailed completion info for debugging async IO issues

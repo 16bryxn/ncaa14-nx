@@ -604,3 +604,57 @@ data), which the PC Renut build compiles.
   nx25 (flag d, the depth test ALWAYS): still none. The vertex shader skins by BLENDWEIGHT0, which the declaration
   lacks; deko3d read the zero stream (slot 16) as a constant zero. fm11 (the PC, missing inputs as zeros): no
   facemasks. Finding 23; build 24 fixes it; nx26 (the user): facemasks back; helmet shells white, both teams.
+
+## The white helmet shells (2026-12-09 03:00-)
+
+- After the facemask fix (24d04629): nx26 white shells, both teams (nx25, before it, too; nx22-nx24 crimson). The PC
+  does it from load to load (dl_pc, fm1, fm11 white). The shell is ps 008DE787CF1D391A (fm7).
+- hc1 (white, Florida at Alabama) against hc2 (crimson, LSU at Alabama), `renut_diag_ps_constants =
+  008DE787CF1D391A:0-255`: the same texture formats and sizes; the team ones are t3 (1024x512 DXT5, one per team) and
+  t4/t5 (256x4096 DXT5): CPU-made (no resolve makes DXT). The constants differ in the camera block and in c239/c241/
+  c244 (atlas coordinates, so possibly only another team's draw logged first). At the load (frame 8362) the game
+  resolves 1024x2048 targets that are read back: the composites the CPU makes the team textures from.
+- So the race idea again (the CPU reading a composite before its readback lands): the A/B, 12 gr2 loads, the wait
+  (`ncaa14_resolve_waits_readback`) on and off in turn (ab_on1..6, ab_off1..6).
+- The A/B came out 12 of 12 crimson, but it judged the Impact Player close-up. Every gr2 load also plays the tunnel
+  cutscene (the shell's ps 008DE787CF1D391A), and there the A/B loads were right too: Alabama crimson, Florida orange
+  (ab_on1 captura at 137 s). hc2 (the same keys as hc1) reached the tunnel at 137 s, crimson.
+- The white loads are the slow ones: hc1 and fm11 reached the tunnel at about 185 s (menus and the load about 45 s
+  late; many `[io] SLOW` reads, 64-byte reads of the qkl_*.AST archives taking 10-25 ms: a cold file cache), white;
+  rp_w1a at 165 s, pale pink (crimson washed toward white). Fast loads (tunnel 137-154 s): crimson, 15 of 15 (rp_ps2
+  with hc1's keys, rp_w1b with fm11's, the A/B, sd_off1, wh1). The keys don't matter; the load's speed does. The
+  emulator is slower still: white more often.
+- `masseffect_io_us_per_kb = 100` (sd_off1, the SD's bandwidth) slowed the load to 154 s, still crimson: it adds
+  bandwidth, not the seek stalls of the white loads. No forced repro yet.
+- Suspect: Renut's sampled hash. A tiled texture the CPU writes is checked (when its store cards show a write) by
+  SampleHash, its ends (256 bytes) and eight 64-byte probes: about 1 KB of a 680 KB 1024x512 DXT5 mip chain. A write
+  elsewhere keeps the hash, no upload, the old texels stay. A texture the GPU first samples while the CPU is still
+  making it (a slow load) would keep its part-made state.
+- Build 38: `ncaa14_texture_whole_hash` (default true): with the cards on, such a texture is hashed whole (the hash
+  only runs when the cards show a write). Build 39-40: `ncaa14_diag_whole_hash_misses` logs the textures whose whole
+  hash changed while the sampled one stayed. wh1 (a fast load): 512+ misses from 131 s (the tunnel) on one texture,
+  B64BBA20 (64x64, 73,728 bytes), several times a second: a dynamic texture whose updates Renut had been skipping.
+- wh2 (fast): misses only on B64BBA20 and a 64x32 8_8_8_8 texture; none on the helmet textures (1024x512, 256x4096).
+- The slow loads' common mark: no game image for the first 20-25 s (hc1, fm11, rp_ps1 first capture at 23 s; the
+  fast ones at 2 s). The guest's own threads start late (hc1: 10 s after launch): the whole process slow at first (a
+  cold executable?). The route then drifts (the input script is timed).
+- **A repro**: build 41's `ncaa14_io_read_fixed_us` (sdk xboxkrnl_io.cpp, diagnostic: every NtReadFile sleeps that
+  long after the read, whatever its size; a seek's stall). wh3 (3 ms): tunnel 150 s, crimson. **wh4 (10 ms): tunnel
+  175 s, pale pink shells; wh5 (20 ms): tunnel 211 s, pale to white**, both with `ncaa14_texture_whole_hash` on and no
+  misses on the helmet textures: the sampled hash is not it. Slow reads alone make it.
+- The repro bisected (10 ms stalls; one key changed each time): r10a (the same): pale again, tunnel 175 s, and still
+  pale at the Impact Player (231 s, about 55 s after the load and the streaming are done): the close-up models' shells
+  pale pink, the far bench players' (low-detail models, other textures) crimson. r10w (`ncaa14_resolve_waits_readback`
+  on: 262,001 resolves waited, 3,333 readbacks installed early): pale. r10c (`banjo_renut_store_cards = false`): pale.
+  Not the readback race, not the cards, not the sampled hash (wh4: the whole hash, the cards on).
+- In the stalled loads the game is still reading during the tunnel (wh4: 575 reads in the 15 s around it, 253 after).
+- r10u (`ncaa14_diag_reupload_at_s = 212`, build 42: every CPU-written tiled texture uploaded again from guest memory
+  at its next bind after 212 s; 256+ re-uploads logged at that time): still pale at the Impact Player (239 s). **Guest
+  memory holds the pale texture: the game made it so**; Renut shows what the game wrote.
+- The I/O completion order (build 43): XFile::Read told the file's completion ports and signalled the file before
+  NtReadFile wrote the status block and set the event (NT does the status block first). `ncaa14_io_complete_after_iosb`
+  (default true) moves the notice after them. The 10 ms stall sat in that window (after the read), so the repro might
+  have been that race: r10o (the fix on, stall after): pale; r10b (`ncaa14_io_read_stall_before`, the stall inside the
+  read as a slow device, fix on): pale; r10bx (stall before, fix off): pale. Not the order: late data itself. The
+  order fix stays (NT's semantics; no picture change seen).
+- `ncaa14_texture_whole_hash` now defaults false (it changes the picture: B64BBA20's updates; not the helmet fix).

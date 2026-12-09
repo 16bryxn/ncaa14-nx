@@ -652,12 +652,97 @@ bool WholeHash3D(const TextureFetch &fetch, const HostTexture &t) {
   return on && fetch.Dimension() == TextureDimension::Tex3D && !t.gpu_written && t.mip_levels == 1;
 }
 
+// ncaa14-nx (2026-12-09, the white helmet shells): with the store cards on, a tiled texture the CPU writes is hashed
+// whole when its cards say a page of it was written (a clean extent still returns the last hash, unread). NCAA builds
+// each team's helmet textures (1024x512 and 256x4096 DXT5) on the CPU during the load; when the load is slow (the
+// Switch's SD card, a cold PC file cache) the shell is drawn while they are still being written, the first upload
+// takes them part made, and the later writes land between SampleHash's ends and 64-byte probes (about 1 KB of the
+// 680 KB): the same sampled hash, no upload, white or pale shells for the rest of the game. Without the cards every
+// check would read the whole texture every frame: then the sampled hash, as before.
+REXCVAR_DEFINE_BOOL(ncaa14_texture_whole_hash, false, "Renut",
+                    "With banjo_renut_store_cards on: a CPU-written tiled texture whose cards show a write is hashed "
+                    "whole, not by its sampled ends and probes (which missed the helmet textures' later writes in a "
+                    "slow load: white helmet shells). false: the sampled hash, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+bool WholeHashCarded(const HostTexture &t) {
+  static const bool on = REXCVAR_GET(ncaa14_texture_whole_hash) && banjo::renut_gpu::StoreCardsOn();
+  return on && !t.gpu_written;
+}
+
+// ncaa14-nx (2026-12-09): ncaa14_texture_whole_hash's evidence. Each whole check of a tiled texture takes the sampled
+// hash too; a texture whose sampled hash stayed while its whole one changed is a write the sampled hash would have
+// missed (no upload: the old texels kept). Render thread only (CheckedHash runs under the render lock).
+REXCVAR_DEFINE_BOOL(ncaa14_diag_whole_hash_misses, false, "Renut",
+                    "Diagnostic (ncaa14_texture_whole_hash): log the tiled textures whose whole hash changed while the "
+                    "sampled one did not (writes the sampled hash misses)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// ncaa14-nx (2026-12-09, the white helmet shells): after this many seconds, each CPU-written tiled texture is uploaded
+// again from guest memory once, at its next bind, whatever its hash says: a picture that comes right then was a stale
+// host copy (guest memory right); one that stays was made wrong by the game. Render thread only.
+REXCVAR_DEFINE_INT32(ncaa14_diag_reupload_at_s, 0, "Renut",
+                     "Diagnostic: after this many seconds from the first texture bind, every CPU-written tiled texture "
+                     "is uploaded once more from guest memory at its next bind (0 = never)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+bool ReuploadDue(const HostTexture &t) {
+  static const int32_t at_s = REXCVAR_GET(ncaa14_diag_reupload_at_s);
+  if (at_s <= 0)
+    return false;
+  static const auto start = std::chrono::steady_clock::now();
+  if (std::chrono::steady_clock::now() - start < std::chrono::seconds(at_s))
+    return false;
+  static std::unordered_map<const HostTexture *, bool> done;
+  static uint64_t count = 0;
+  if (!done.try_emplace(&t, true).second)
+    return false;
+  if ((++count & (count - 1)) == 0)
+    RGPU_INFO("[ncaa14] re-upload (ncaa14_diag_reupload_at_s {}): {} textures uploaded again from guest memory",
+              at_s, count);
+  return true;
+}
+
+bool WholeHashMissesOn() {
+  static const bool on = REXCVAR_GET(ncaa14_diag_whole_hash_misses);
+  return on;
+}
+
+void NoteWholeHashMiss(const TextureFetch &fetch, HostTexture &t, uint64_t whole) {
+  struct Seen {
+    uint64_t sample = 0, whole = 0;
+    uint32_t misses = 0;
+  };
+  static std::unordered_map<const HostTexture *, Seen> seen;
+  static uint64_t misses = 0, checks = 0, textures = 0;
+  const uint64_t sample = SampleHash(fetch, t);
+  ++checks;
+  auto [it, fresh] = seen.try_emplace(&t);
+  if (!fresh && it->second.sample == sample && it->second.whole != whole) {
+    ++misses;
+    if (it->second.misses++ == 0)
+      ++textures;
+    // Each texture's first 3 misses, then every 256th of all.
+    if (it->second.misses <= 3 || (misses & 0xFFu) == 0)
+      RGPU_INFO("[ncaa14] whole hash: texture {:08X} ({}x{}x{}, {} levels, format {}, physical {:08X}, {} bytes) "
+                "changed where the sampled hash does not read (its miss {}; {} misses in {} textures, of {} whole "
+                "checks; ncaa14_diag_whole_hash_misses)",
+                t.guest_va, t.width, t.height, t.depth, t.mip_levels, u32(fetch.Format()),
+                t.sample_pages[0] << 12, t.sample_sizes[0] + t.sample_sizes[1], it->second.misses, misses, textures,
+                checks);
+  }
+  it->second.sample = sample;
+  it->second.whole = whole;
+}
+
 // The content check's hash (SampleHash of a tiled texture, ContentHash of a linear one), or the last one taken when
 // the cards prove the bytes unchanged since: then the bytes are those hashed, and so would the hash be.
 uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
   KnowGuestExtent(fetch, t);
   if (sampled && WholeHash3D(fetch, t)) [[unlikely]]
     sampled = false;  // port 529: the whole extent, as a linear texture's (the lock path below has nothing to add)
+  if (sampled && WholeHashCarded(t))
+    sampled = false;  // ncaa14-nx: hashed only when the cards show a write (below), so whole costs little
   const bool cards = banjo::renut_gpu::StoreCardsOn();
   if (sampled && LockWholeHash() && LockedSinceCheck(t)) [[unlikely]] {  // port 407: a CPU lock wrote it: the whole hash
     // Port 447 (2026-11-30; the user: "optimise 1-5 ... a little more"): port 407 returned the whole hash here, which
@@ -721,6 +806,8 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
     return t.last_hash;
   }
   const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
+  if (!sampled && fetch.Tiled() && WholeHashMissesOn()) [[unlikely]]
+    NoteWholeHashMiss(fetch, t, hash);
   t.last_hash = hash;
   t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
   if (cards)
@@ -3038,9 +3125,12 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       RefreshLinearLocked(t, fetch);
     } else {
       const uint64_t hash = CheckedHash(fetch, t, true);  // banjo-nx (2026-10-19, render-thread proposal 1)
+      const bool reupload = ReuploadDue(t);  // ncaa14-nx: ncaa14_diag_reupload_at_s
+      if (reupload) [[unlikely]]
+        t.uploaded = false;
       // port 168 (banjo_renut_texture_park): a parked texture of this address with this content goes back in place of
       // an upload (the slot then holds it; bound again from the top, where its check of this frame is already done)
-      if ((!t.uploaded || hash != t.content_hash) && hash &&
+      if ((!t.uploaded || hash != t.content_hash) && hash && !reupload &&
           TakeParkedLocked(as_stacked ? texture_va | 1 : texture_va, slot, desc, hash))
         return BindTextureLocked(texture_va, device_fetch, fx);
       if (!t.uploaded || hash != t.content_hash) {
@@ -3167,6 +3257,8 @@ bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, cons
     RefreshLinearLocked(*t, fetch);
   } else {
     const uint64_t hash = CheckedHash(fetch, *t, true);
+    if (ReuploadDue(*t)) [[unlikely]]
+      t->uploaded = false;  // ncaa14-nx: ncaa14_diag_reupload_at_s
     if (!t->uploaded || hash != t->content_hash) {
       t->content_hash = hash;
       t->uploaded = Upload(*t, fetch, false);

@@ -13553,9 +13553,15 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
     const TextureFetch &f = fetches[r];
     u32 w = 0, h = 0, d = 0;
     f.Size(w, h, d);
-    tex += fmt::format(" t{}: header {:08X} base {:08X} fmt {} {}x{} exp {} signs {:02X} ti {:08X} si {:08X};", r,
-                       device.U32(d3d::kDeviceOffsetTextures + r * 4), f.BasePage() << 12, u32(f.Format()), w, h,
-                       f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r]);
+    // ncaa14-nx (2026-12-09, the pale shells): a fingerprint of the base level's first 16 KB of guest memory, to tell
+    // a pale load's textures from a crimson one's.
+    const uint32_t base = f.BasePage() << 12;
+    const uint64_t content = base ? banjo::renut_gpu::ContentHash64(GuestPhysicalPtr<const u8>(base), 16384) : 0;
+    tex += fmt::format(" t{}: header {:08X} base {:08X} fmt {} {}x{} exp {} signs {:02X} ti {:08X} si {:08X} "
+                       "data {:016X};", r,
+                       device.U32(d3d::kDeviceOffsetTextures + r * 4), base, u32(f.Format()), w, h,
+                       f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r],
+                       content);
   }
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
 }
