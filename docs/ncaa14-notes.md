@@ -474,3 +474,26 @@ data), which the PC Renut build compiles.
     the hand-over was not the cause of the helmet colour, or not the only one; an emulator gap is not ruled out.
   - Console run 1 had pale helmets only at night (right by day), so the night lighting path is the lead (a texture or
     shader input the night uses and the day does not), not the uniform composites.
+
+## Console run 2 (2026-12-08 20:43-20:55; handheld, 1785/768/1600, the forwarder: four cores)
+
+- The user's report: night helmets pale and no facemasks, as in the emulator; day helmets right; slow motion in live
+  plays with the audio stuttering, cutscenes and the coin toss at full speed; input answers at once; the fps counter
+  about 30, as in run 1.
+- The forwarder (Sphaira, 05EB4072539DB000) gave `process cores 0xF`; "NCAA swap" was placed on core 0 (0x2E).
+- The main loop ("NCAA swap", the profiler's "main") is at 80 % of its core (run 1: 50-60 %) and busy in 96 % of its
+  samples (Swap, D3D recording, the game's sub_8246xxxx). Game frames (Swaps) in play 33-47 a second (run 1: 20-30).
+  The four cores 300-340 % of 400 %.
+- Game speed from the 2 s captures (the scoreboard against real time): kickoff return 0.36x, pre-snap play clock
+  0.48x and 0.54x, between plays 0.64x, at 36-47 game frames a second. It is slow before the snap too.
+- The PC capped at 30 fps (cap30, cap30b: `--frame_cap=30`, 30.0 fps in the log) plays at full speed (the user
+  watching). So NCAA does not step its time per frame. On the Switch the game frames outnumber the simulation's steps,
+  so the simulation is on a schedule of its own; the "XT@82FFA450#E95" threads (about 50 % of a core each) spend most
+  of their waits in KeDelayExecutionThread (sub_83080C80 <- sub_824FF6F8 / sub_83080D10). Open: a step that
+  oversleeps, or one that waits for the main loop. Next: what the game's Sleep asks for against what it gets, per
+  thread.
+- The audio: 161 client requests without data in a 10 s window of play (the game makes its sound in game time).
+- The helmets on the PC at night, 30 fps (cap30b, Florida at Alabama): Florida orange with a blue stripe, Alabama
+  crimson, grey facemasks. The emulator's nx14 (the same teams): Florida salmon, Alabama pale grey-pink: both teams
+  lightened toward white, at night only. The user saw wrong field helmets in the first cap30 window (no capture of it;
+  cap30b, the same settings, was right).
