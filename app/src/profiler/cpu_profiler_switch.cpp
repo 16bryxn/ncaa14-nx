@@ -32,9 +32,11 @@ namespace
     // return address (LR) and the first return addresses found on its stack, so that a wait can be traced
     // to the code that waits (tools/switch-cpu-profile.py names them).
     constexpr uint32_t WAIT_TABLE_SIZE = 1u << 12;
-    constexpr uint32_t WAIT_CALLERS = 8;                 // LR + 7 return addresses from the stack (round 12: was 4)
-    constexpr uint32_t WAIT_STACK_BYTES = 4096;          // scanned above SP, while the thread is paused (was 1024)
-    constexpr uint32_t REPORT_WAIT_LINES_PER_THREAD = 12;
+    // ncaa14-nx (2026-12-09, console run 3): 8 callers in 4 KB of stack stopped short of the game code that waits (the
+    // simulation thread's waits ended in sub_829039D8 / sub_82446820 with no caller above): 16 in 16 KB, 24 lines.
+    constexpr uint32_t WAIT_CALLERS = 16;                // LR + 15 return addresses from the stack (round 12: was 4)
+    constexpr uint32_t WAIT_STACK_BYTES = 16384;         // scanned above SP, while the thread is paused (was 4096)
+    constexpr uint32_t REPORT_WAIT_LINES_PER_THREAD = 24;
 
     // Round 12, SwitchSlowFrameProfileMs: every sample of the game thread, running or waiting, with its callers, for the
     // last two seconds; the ones inside a frame whose work took at least the threshold go to their own tables.
