@@ -484,3 +484,31 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   from the pipeline list has it too) and both bind paths bind the zero view there. The PC keeps slot 16 (pixel
   identical). The layout hashes change (slotIndex is hashed): pipeline lists made by earlier builds no longer match
   and are rebuilt; a console package needs its list made again.
+
+## 24. The helmet shell's reflection map compressed from memory the GPU never wrote: pale shells after slow loads
+
+- **Tag:** NCAA-ONLY (the rect readback and finding 22's rule are this port's). **Status:** fixed (build 49,
+  `ncaa14_post_dest_zero`, default true); the PC checked with the stalled-read repro; the Switch pending.
+- **What:**
+  - The close-up helmet shell (ps 008DE787CF1D391A) samples a reflection cube, `envMapSampler` (fetch 6: 256x256
+    DXT5, 7 levels), and adds env.rgb squared times a Fresnel term. NCAA makes that cube on the CPU, by compressing
+    the memory of a 256x256 environment render (finding 22's pair and 7-level chain).
+  - The port never puts that render into guest memory. On the PC at "High" its destination is R16G16B16A16, which no
+    rect readback takes. On the Switch ("Game"), finding 22's rule leaves it out. So the CPU compressed whatever the
+    memory held.
+  - After a fast load that memory was fresh zeros: no reflection, crimson shells. After a slow load it held an earlier
+    allocation's leftovers (d_slow: 10 of 16 pages one uniform opaque light grey, 565 EF5D). Every shell reflected
+    light grey: pale pink to white. The load's speed decided only what that memory held before.
+  - The evidence: `[pstex]`'s whole-level hashes (t6 the same in every crimson load and different in every pale one,
+    across opponents), `ncaa14_diag_dump_fetch` and a DXT5 decode of the cube, no file read or memexport into it, and
+    the env render read back (`renut_post_process_precision = Game`, `ncaa14_readback_post_targets = true`): the cube
+    then holds a real stadium environment.
+  - Ruled out on the way: the I/O completion order (`ncaa14_io_complete_after_iosb`), the store cards (0 textures
+    changed under clean cards), the sampled hash, the readback streak rule, the readback race, a stale host copy.
+- **Fix:** a resolve into a post-processing target's destination that is not read back (64x64 or more, not of the
+  screen's size or a halving, not resolved every frame) queues a zero rect instead, installed when a readback would
+  land, and fences wait for it the same way. Fast loads are pixel-identical (the memory was zeros already). z_slow
+  and z_gslow (the 10 ms stalled-read repro, at "High" and "Game"): crimson shells in the tunnel and on the field;
+  the cube all zero in all three runs.
+- **Not done (the user's decision):** the console's own picture would have the stadium reflection (the env render
+  read back and compressed). The port's render read back gives the shells a grey sky sheen (g_on).

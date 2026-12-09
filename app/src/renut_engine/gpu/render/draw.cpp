@@ -13575,6 +13575,48 @@ std::string PsFetchesLine(const ShaderRecord *ps, const SharedConstants &sc, con
 
 // banjo-nx (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): banjo_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
+// ncaa14-nx (2026-12-09, the pale shells): "SLOT:PATH": at renut_diag_ps_constants's first [pstex] line, the base level
+// of that fetch slot's texture (at most 8 MB) to PATH and as many bytes from its mip page to PATH.mips, as guest memory
+// holds them (tiled, big-endian), once; a line names its base, format, size and fetch words. Empty: off.
+REXCVAR_DEFINE_STRING(ncaa14_diag_dump_fetch, "", "Banjo/Renut",
+                      "ncaa14-nx diagnostic: \"SLOT:PATH\", the guest bytes of renut_diag_ps_constants's shader's texture "
+                      "at that fetch slot, written once to PATH. Empty: off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+void DumpPsFetchOnce(const TextureFetch *fetches) {
+  static bool done = false;
+  const std::string &v = REXCVAR_GET(ncaa14_diag_dump_fetch);
+  const size_t colon = v.find(':');
+  if (done || !fetches || colon == std::string::npos)
+    return;
+  done = true;
+  const u32 slot = u32(std::strtoul(v.substr(0, colon).c_str(), nullptr, 10));
+  if (slot >= d3d::kTextureFetchSlots)
+    return;
+  const TextureFetch &f = fetches[slot];
+  u32 w = 0, h = 0, d = 0;
+  f.Size(w, h, d);
+  const u32 fmt_id = u32(f.Format());
+  const uint64_t texel_bits = fmt_id == 18 ? 4 : (fmt_id == 19 || fmt_id == 20) ? 8 : fmt_id == 6 ? 32 : 32;
+  const uint64_t bytes = std::min<uint64_t>(uint64_t(w) * h * texel_bits / 8, 8u << 20);
+  const uint32_t base = f.BasePage() << 12, mips = f.MipPage() << 12;
+  if (!base || base + bytes > 0x20000000u)
+    return;
+  const std::string path = v.substr(colon + 1);
+  if (FILE *file = std::fopen(path.c_str(), "wb")) {
+    std::fwrite(GuestPhysicalPtr<const u8>(base), 1, size_t(bytes), file);
+    std::fclose(file);
+    if (mips && mips + bytes <= 0x20000000u) {  // the mips' chain, the base level's size again (it needs less)
+      if (FILE *mf = std::fopen((path + ".mips").c_str(), "wb")) {
+        std::fwrite(GuestPhysicalPtr<const u8>(mips), 1, size_t(bytes), mf);
+        std::fclose(mf);
+      }
+    }
+    RGPU_INFO("[ncaa14] fetch {} dumped: base {:08X} mip page {:05X} fmt {} {}x{} tiled {} dwords {:08X} {:08X} {:08X} "
+              "{:08X} {:08X} {:08X}, {} bytes to {}", slot, base, f.MipPage(), fmt_id, w, h, int(f.Tiled()),
+              f.dword[0], f.dword[1], f.dword[2], f.dword[3], f.dword[4], f.dword[5], bytes, path);
+  }
+}
+
 // Port 444 (2026-11-30; Theft4-NX's U12 / U13, renut_diag_ps_constants "HASH:FIRST-LAST"): every 5 s, the float
 // constants FIRST..LAST the draws of pixel shader HASH read, as the game wrote them (the values the guest device holds
 // for the draw), then the shader's texture slots as this draw binds them: the device's header address (the address
@@ -13626,6 +13668,7 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
   if (!ps->entry || !fetches)
     return;
   const std::string tex = PsFetchesLine(ps, sc, fetches, device);
+  DumpPsFetchOnce(fetches);  // ncaa14_diag_dump_fetch
   for (u32 r = 0; r < 32 && r < d3d::kTextureFetchSlots; ++r)  // banjo_renut_diag_show_texture's "sN"
     SetDiagPsFetchHeaderLocked(r, device.U32(d3d::kDeviceOffsetTextures + r * 4));
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
@@ -20524,6 +20567,7 @@ struct RectReadback {
   u32 desc[6];
   u32 level, x, y, width, height, offset, row_texels;
   bool swap_red_blue;
+  bool zero = false;  // ncaa14-nx (2026-12-09, ncaa14_post_dest_zero): zeros installed, no copy behind it
 };
 constexpr u64 kRectReadbackBytes = 48ull << 20;  // a frame's readbacks (the field: 8 MB a level 0)
 std::vector<RectReadback> g_rect_readbacks[kFramesInFlight];
@@ -20839,6 +20883,14 @@ void VerifyRectReadback(const u8 *src, const RectReadback &r, const u8 *guest, b
 uint64_t g_rect_bytes_frame = 0;  // installed since the last frame's end (a fence's settle installs some early)
 uint64_t g_rect_fence_settles = 0;
 // frame_end: the slot's frame is done (its regular completion); false: a fence's settle (SettleReadbacksForFence).
+// ncaa14_post_dest_zero's source: zero texels, grown to the largest rect asked for.
+const u8 *RectZeroTexels(u64 bytes) {
+  static std::vector<u8> zeros;
+  if (zeros.size() < bytes)
+    zeros.assign(size_t(bytes), 0);
+  return zeros.data();
+}
+uint64_t g_rect_zero_fills_done = 0;
 void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
   std::vector<RectReadback> &list = g_rect_readbacks[slot];
   for (const RectReadback &r : list)
@@ -20890,8 +20942,12 @@ void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
       g_rect_install_ns_frame += ns;
     }
   } install_timer{install_start};
-  if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
+  const u8 *data = buffer && g_rect_readback_used[slot] ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr;
+  {
     for (const RectReadback &r : list) {
+      if (!r.zero && !data)
+        continue;
+      const u8 *src = r.zero ? RectZeroTexels(u64(r.row_texels) * 4u * r.height) : data + r.offset;
       TextureFetch fetch;
       std::copy(r.desc, r.desc + 6, fetch.dword);
       const u32 endian = (r.desc[1] >> 6) & 3u;
@@ -20903,9 +20959,16 @@ void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
         continue;
       const u32 ox = layout.in_tail ? layout.tail_x_blocks : 0u, oy = layout.in_tail ? layout.tail_y_blocks : 0u;
       const u32 rows = layout.height ? layout.height : ~0u;
-      InstallRectReadback(data + r.offset, r, guest, tiled, endian, ox, oy, rows, layout.pitch_texels);
+      InstallRectReadback(src, r, guest, tiled, endian, ox, oy, rows, layout.pitch_texels);
+      if (r.zero) {
+        if (g_rect_zero_fills_done++ < 8 || (g_rect_zero_fills_done & 0xFF) == 0)
+          RGPU_INFO("[ncaa14] post-processing destination's rect ({},{}) {}x{} level {} zeroed at guest page {:05X}+{:X} "
+                    "({} so far; ncaa14_post_dest_zero)", r.x, r.y, r.width, r.height, r.level, layout.page,
+                    layout.offset, g_rect_zero_fills_done);
+        continue;
+      }
       if (RectReadbackVerifyOn())
-        VerifyRectReadback(data + r.offset, r, guest, tiled, endian, ox, oy, rows, layout.pitch_texels);
+        VerifyRectReadback(src, r, guest, tiled, endian, ox, oy, rows, layout.pitch_texels);
       if (g_rect_readbacks_done++ < 16 || (g_rect_readbacks_done & 0x3FF) == 0) {
         u32 first;
         std::memcpy(&first, data + r.offset, 4);
@@ -20917,7 +20980,8 @@ void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
                   g_rect_readbacks_screen, g_rect_readbacks_streak);
       }
     }
-    buffer->unmap();
+    if (data)
+      buffer->unmap();
   }
   list.clear();
   g_rect_readback_used[slot] = 0;
@@ -20974,6 +21038,43 @@ bool PostTargetSource(const HostSurface *surface) {
          surface->width * 2 <= GuestScreenWidth() && surface->height * 2 <= 720u &&
          GpuColorFormat((surface->color_info_word >> 16) & 0xF) == GpuColorFormat::Fmt8_8_8_8;
 }
+// ncaa14-nx (2026-12-09, the white helmet shells; finding 24): a post-processing target's destination that is not read
+// back (the rule above, or its 16-bit host format at "High") has its guest rect zeroed instead, when its frame's GPU
+// work is done (as a readback lands; the fences wait for it the same way). NCAA's CPU makes the helmet shell's
+// reflection cube (envMapSampler, 256x256 DXT5, 7 levels) from its 256x256 environment render's memory. Left as it
+// was, that memory is fresh zeros after a fast load (no reflection: the shells crimson) and what an earlier allocation
+// left after a slow one (a uniform light grey: the shells pale to white). Zeroed, every load gets the fast loads'
+// picture. Only destinations of 64x64 or more that are not of the screen's size or a halving of it and not resolved
+// every frame (the 256x256 environment chain; not the 640x360, 1x1 and 32x32 post targets). false: left as it was.
+REXCVAR_DEFINE_BOOL(ncaa14_post_dest_zero, true, "Banjo/Renut",
+                    "ncaa14-nx: a small post-processing target's resolve destination of 64x64 or more that is not read "
+                    "back has its guest memory zeroed instead (NCAA's helmet reflection map: pale shells after slow "
+                    "loads). false: left as it was")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool RectZeroDestination(const HostTexture *d) {
+  static const bool on = REXCVAR_GET(ncaa14_post_dest_zero) && REXCVAR_GET(ncaa14_resolve_readback);
+  return on && d && d->texture && d->dimension == TextureDimension::Tex2D && !d->stacked &&
+         d->guest_format == GpuTextureFormat::Fmt8_8_8_8 && d->scale.Factor() == 1.0f && d->base_page &&
+         !d->handed_from && !d->held_current && d->width >= 64 && d->height >= 64 &&
+         !ScreenDerivedSize(d->width, d->height);
+}
+void QueueRectZeroLocked(VideoState &s, HostTexture *dest, u32 level, i32 x, i32 y, u32 w, u32 h) {
+  if (RectStreakHeldLocked(dest, level))
+    return;  // resolved every frame
+  const u32 lw = std::max(1u, dest->width >> level), lh = std::max(1u, dest->height >> level);
+  if (!w || !h || x < 0 || y < 0 || u32(x) + w > lw || u32(y) + h > lh)
+    return;
+  RectReadback r{};
+  std::copy(dest->desc, dest->desc + 6, r.desc);
+  r.level = level;
+  r.x = u32(x);
+  r.y = u32(y);
+  r.width = w;
+  r.height = h;
+  r.row_texels = (w + 63) & ~63u;
+  r.zero = true;
+  g_rect_readbacks[s.frame].push_back(r);
+}
 void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level, i32 x, i32 y,
                                 u32 w, u32 h, const HostSurface *source = nullptr) {
   ResolveCensus(dest, slice, z, level);
@@ -20993,6 +21094,14 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
                 "destination, not read back (ncaa14_readback_post_targets; {} so far)", source ? source->width : 0u,
                 source ? source->height : 0u, dest->guest_va, dest->width, dest->height, level,
                 g_rect_readbacks_post);
+    if (RectZeroDestination(dest))
+      QueueRectZeroLocked(s, dest, level, x, y, w, h);  // ncaa14_post_dest_zero
+    return;
+  }
+  // ncaa14_post_dest_zero: at "High" such a destination is 16-bit and never a rect readback's (below): zeroed too.
+  if (!post_targets && !slice && !z && dest && dest->ncaa14_post_dest && !RectReadbackDestination(dest) &&
+      RectZeroDestination(dest)) {
+    QueueRectZeroLocked(s, dest, level, x, y, w, h);
     return;
   }
   if (!slice && !z && RectReadbackDestination(dest)) {  // ncaa14-nx (2026-12-08): any level, its rect

@@ -679,3 +679,22 @@ data), which the PC Renut build compiles.
   false). Marked now (`ncaa14_resolve_levels_convert`, default true; build 45). Those destinations are NCAA's 256x256
   (7 levels) and 64x64 (5 levels) 8_8_8_8 targets, kept R16G16B16A16_UNORM on the PC (84 level resolves left out a
   load before).
+- Builds 47-48 (2026-12-09 06:00-07:30), what t6 is:
+  - The shell shader's samplers by name (renut_gpu/early_alpha_hlsl/ps_008de787cf1d391a.hlsl): t0 playerDeg, t1
+    SamplerShadow, t2 selfShadowMap, t3 baseColor, t4/t5 front/back, **t6 envMapSampler (a cube, 256x256 DXT5, 7
+    levels)**, t7 blurryEnvMap (64x64 cube), t8 sparkle, t9 ventHoles (3D), t10 prideStickerLayout. The shader adds
+    env.rgb squared times a Fresnel term and gHelmetNightSpecControls.y (isMatteFinish takes the blurry one).
+  - `ncaa14_diag_dump_fetch = 6:PATH` (build 48) and scratchpad dxt5_tiled.py (Xenos 2D tiling, 16-bit swap, DXT5):
+    d_fast's env cube face 0 is all zero bytes (no reflection: crimson); d_slow's has 10 of 16 pages of one uniform
+    opaque light-grey block (565 EF5D, about 239,235,239) and 6 pages of zeros: an earlier allocation's leftovers,
+    not a render. w_slow/w_fast (`vivapinata_edram_clear_overlap = false`): the same.
+  - No file read lands in it ([pstex] `file`: 0 reads), no memexport (0 MB), and it is not a resolve destination:
+    the CPU makes it. g_on/g_off (`renut_post_process_precision = Game`, `ncaa14_readback_post_targets = true`, fast
+    loads): the env render is read back and the cube holds a real stadium environment (field, stands, sky; about
+    3,500 distinct blocks): **the CPU compresses the 256x256 environment render's memory into the env cube**. With it
+    the close-up shells take a grey sky sheen (pinkish), as finding 22 saw at "Game".
+  - So the chain: the game renders a 256x256 environment target (a pair, then a 7-level chain, finding 22's), resolves
+    it, and its CPU compresses that memory into the shell's reflection cube. The port never puts that render in guest
+    memory (the PC: the destination is R16G16B16A16 at "High" and no rect readback takes it; the Switch: finding 22's
+    rule). The CPU compresses what the memory held: zeros after a fast load (crimson), stale grey after a slow one
+    (pale to white). The load's speed decides only which allocation the memory had before.
