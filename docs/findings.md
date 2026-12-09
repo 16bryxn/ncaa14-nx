@@ -565,16 +565,18 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 ## 26. NCAA's game time is counted in ticks of fixed-rate loops: a loop that cannot keep its rate is slow motion
 
 - **Tag:** NCAA-ONLY (the game's own design; the port's part is only how much CPU it gets). **Status:** found
-  (2026-12-09, PC); not fixed. Measured with `ncaa14_loop_report` (build 51, default on: a log line only).
+  (2026-12-09, PC); the console's failing condition found (run 3: the 30 Hz loop starved of CPU); the lead fix a 30 fps cap (PC proxy), console test pending. Measured with `ncaa14_loop_report` (build 51, default on: a log line only).
 - **What:**
   - NCAA runs four `GameKernel::Loop` objects (pointers at 83E48430, 34, 38, 3C; the timer module 82AAF808-82AB02A8,
     the vtables at 8201CDF4, 8201DF40, 8201CE40, 8201CE8C). Each ticks when its timer says a period has passed
     (tick 82AB0158, wait 82AB01D8: 1 ms sleeps while 2 ms or more remain) and hands its step a dt by its mode (+44:
     0 the fixed period, 1 the elapsed time, 2 elapsed capped at +80). The catch-up debt (+96) is capped at one period,
     so a loop that falls behind does not catch up: the time is lost.
-  - The loops (PC, normal play): 83E48430 mode 0 at 60 Hz (the game's sim, F8000174 in prof4: its step
-    sub_82B656B0 is 71 % of that thread); 83E48434 mode 1 at 65 Hz (the render loop, the thread that calls Swap);
-    83E48438 mode 0 at 30 Hz; 83E4843C mode 1 at 60 Hz. All tick at their rate (59.9-60.2, 59.7, 30, 60 a second).
+  - The loops (PC, normal play): 83E48430 mode 0 at 60 Hz; 83E48434 mode 1 at 65 Hz (the render loop, the thread
+    that calls Swap); 83E48438 mode 0 at 30 Hz, **the game's simulation** (corrected 2026-12-09: its step is
+    sub_824F9EA8 -> sub_82B68A20 -> sub_82835178 -> sub_82B656B0, the F8000174 thread of prof4 and stk1, 71-80 % of
+    that thread on the PC; sub_824F9EA8 is the gate's producer, below); 83E4843C mode 1 at 60 Hz. All tick at their
+    rate (59.9-60.2, 59.7, 30, 60 a second). In the menus the game sets the third loop to 60 Hz.
   - The render loop's step gets a fixed dt whatever its timer measures: sub_8250F6B0 latches the first frame's dt
     (+220 of the subobject at +176, flag +224) and writes latched x scale (+216, 1.0) into the timer's +116 every
     frame (found with a hardware write watch). 15.82-15.92 ms on the PC, depending on the run.
@@ -599,3 +601,23 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   frames and 0.36x must fail the second (CPU), or both: its `ncaa14_loop_report` lines will say which. A timing
   patch (more catch-up ticks, or dt) does not help a loop whose step costs more than its period; the fixes are the
   steps' and the frame's cost (hot functions, PGO, the GPU path) and thread placement.
+- **The gate (2026-12-09):** the 30 Hz step sub_824F9EA8 starts by clearing +0 (82B4E5A8) and setting +4 (82B4E5C8);
+  the render step sets +0 at its end (8250F7AC, 82B4E698) and clears +4 (8250F6D4). The ready checks wait on them
+  (or 0.1 s, 82033E18) only while the gate's +12 is set; in PC play it reads 0 (scratch gate.py), so the loops are
+  not in lockstep there.
+- **Console run 3 (2026-12-09, Switch build 27, handheld, four cores; out/console_runs/run3):** one launch; the night
+  game at CPU 1785 MHz, the day game at 1963 (the log's clocks), GPU 768, memory 1600.
+  - **The frame rate holds, the 30 Hz loop is starved.** In play: night 1785, 22 windows: 40.5 fps, the 30 Hz loop
+    17.4 ticks a second (0.58x; 10.3-28.0); day 1963, 18 windows: 42.8 fps, 20.9 (0.70x; 12.7-29.0). The 60 Hz and
+    the fourth loop keep 58-60, the render loop's latched dt 15.82 ms. The user's stopwatch: 10 play-clock seconds in
+    18-24 s at both clocks.
+  - The main loop ("NCAA swap", alone on core 0) is 90-100 % busy in play (21-22 ms of CPU a frame). The simulation's
+    thread (1137, "XT@82FFA450#3DD") runs 34-56 % with no idle sleeps (menus: 551 short sleeps a second). The more
+    the main loop works, the less the simulation gets: swap 96-100 % -> the sim thread 34-40 %, the 30 Hz loop 10-14;
+    swap 69-83 % -> 53-56 %, 25-28. 1963 MHz bought more frames (45-50 fps), not more game time.
+  - The main loop's samples: 45-49 % NCAA's own D3D-layer code (sub_8244xxxx-8249xxxx, flat: the top, sub_8246B6C8,
+    4.5 %), 17-18 % Renut's capture (CaptureDelta, QueueDraw, SetStreamSource, SetTexture), 14-15 % other game code.
+- **The 30 fps cap (cap1, PC, build 51, `--frame_cap=30`, the process on one logical core for 120 s of live play, as
+  loop6/aff1):** the 30 Hz loop 25.7-30.1 ticks a second (mostly 29.6-30.1; 0.86-1.00x) where loop6 (uncapped, one
+  core) had 20-29 (0.65-0.79x). The cap gives the main loop's spare frames to the simulation. Console test next
+  (`frame_cap = "30"`, a toml key: no build); a presentation setting, so it is the user's decision for release.

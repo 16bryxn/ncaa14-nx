@@ -791,3 +791,23 @@ data), which the PC Renut build compiles.
   1785 MHz (sys-clk), pass B at 1963 MHz (Horizon OC), each a night Exhibition after the slow first load and a day
   one, handheld. Logs: renut_001.log (A) and renut_002.log (B); the loop lines follow each 10 s "[renut] ... game
   frames" line. Results come back to out/console_runs/run3.
+
+## Console run 3 results and the speed work (2026-12-09 evening)
+
+- Run 3 came back (out/console_runs/run3): one launch (the forwarder, handheld). The user: helmets right and facemasks
+  on, night and day (a shine on the day shells, none at night); slow motion at 1785 and at 1963 MHz; the stopwatch
+  10 play-clock seconds in 18-24 s at both; fps 30-33 at 1785 and 45-50 at 1963 by the overlay. The log's clocks: the
+  menus at 1963, the night game at 1785, the day game at 1963 (the user switched Horizon OC mid-session).
+- The console kept the prebuilt DKSH cache byte for byte: no shader compiled on the console in a whole session.
+- The loop report: findings 26 ("Console run 3"). The frame rate holds (40-43 fps in play); the 30 Hz loop (the
+  game's simulation, corrected in finding 26: sub_824F9EA8's loop) gets 17-21 ticks a second; the main loop at
+  90-100 % of core 0, and the simulation's thread gets less the more the main loop works.
+- PC tools: scratch loopread.py (the loop lines with the 10 s frame line), gate.py (the gate; the guest base is in
+  the log's "Guest memory arena mapped" line and differs per run: 1<<32 in stk1), stack_sampler.py over all "XT@"
+  threads (stk1: the simulation is F8000174, 80 % in sub_824F9EA8).
+- cap1 (PC, `--frame_cap=30`, one logical core 200-320 s): the 30 Hz loop 0.86-1.00x (loop6 uncapped: 0.65-0.79x).
+- Switch build 28 (no codegen: app/src/ncaa14_keys.cpp only): the 30 Hz loop's thread is named "NCAA sim" in
+  sub_824F9EA8's hook, so switch_thread_cores / _priorities can place it. nx29 (out/emu_nx29.toml, `frame_cap = "30"`):
+  "NCAA sim" named at 7 s (mask 0x7, 0x3B: the emulator's first launch), 30.0 fps in the menus, the usual errors only.
+- Console package run4 (out/console_pkg/run4): launch 1 the cap; launch 2 the cap plus "NCAA sim" on cores 2-3 at
+  0x2E.

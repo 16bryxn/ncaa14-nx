@@ -28,6 +28,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
+#include <rex/platform.h>
 
 REX_EXTERN(__imp__sub_82836FD0);  // load-flow step that requests in-game services
 REX_EXTERN(__imp__sub_82837750);  // the step that drains that request
@@ -55,6 +56,49 @@ static uint32_t GuestU32(uint8_t* base, uint32_t address) {
 
 }  // namespace ncaa14
 
+#if REX_PLATFORM_SWITCH
+// ncaa14-nx (2026-12-09, console run 3; docs/findings.md 26): sub_824F9EA8 is also the step of NCAA's 30 Hz
+// GameKernel loop (83E48438), the game's simulation, whose ticks are game time. Its thread is one of several named
+// "XT@82FFA450#...", so no switch_thread_cores / switch_thread_priorities prefix picks it out; here the thread that runs
+// the step takes the profiler name "NCAA sim" (as hooks/device.cpp's NcaaPlaceSwapThread does for "NCAA swap"), which
+// applies those keys' "NCAA sim=..." entries to it alone. Another thread running the step 30 times in a row takes the
+// name over (the old one becomes "NCAA was sim"). Without entries for those names only the profiler's row name
+// changes. Timing only.
+extern "C" void RexSwitchPerfSetThreadName(uint32_t handle, const char* name);
+extern "C" unsigned RexSwitchCurrentThreadHandle(void);
+extern "C" unsigned RexSwitchCurrentThreadCoreMask(void);
+extern "C" int RexSwitchCurrentThreadPriority(void);
+namespace ncaa14 {
+static void PlaceSimThread() {
+  // One thread runs the step at a time (the loop's own thread), so plain statics, as NcaaPlaceSwapThread.
+  static unsigned placed = 0, candidate = 0, streak = 0, changes = 0;
+  const unsigned self = RexSwitchCurrentThreadHandle();
+  if (self == 0 || self == placed) {
+    candidate = 0;
+    return;
+  }
+  if (placed != 0) {
+    if (self != candidate) {
+      candidate = self;
+      streak = 0;
+    }
+    if (++streak < 30) return;
+    RexSwitchPerfSetThreadName(placed, "NCAA was sim");
+  }
+  RexSwitchPerfSetThreadName(self, "NCAA sim");
+  ++changes;
+  if (changes <= 8)
+    REXLOG_INFO("[ncaa14] the 30 Hz loop's thread {:08X} named \"NCAA sim\" (change {}): core mask {:#x}, "
+                "priority {:#x}{}",
+                self, changes, RexSwitchCurrentThreadCoreMask(), RexSwitchCurrentThreadPriority(),
+                placed != 0 ? " (the thread before now \"NCAA was sim\")" : "");
+  placed = self;
+  candidate = 0;
+  streak = 0;
+}
+}  // namespace ncaa14
+#endif
+
 REX_HOOK_RAW(sub_82836FD0) {
   __imp__sub_82836FD0(ctx, base);
   if (ncaa14::OrderingDisabled()) return;
@@ -64,6 +108,9 @@ REX_HOOK_RAW(sub_82836FD0) {
 }
 
 REX_HOOK_RAW(sub_824F9EA8) {
+#if REX_PLATFORM_SWITCH
+  ncaa14::PlaceSimThread();
+#endif
   if (!ncaa14::OrderingDisabled() &&
       ncaa14::g_ingame_services_requested.load(std::memory_order_acquire)) {
     // Keep running the drain step the loading state ran every frame, so that
