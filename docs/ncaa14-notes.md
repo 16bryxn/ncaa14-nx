@@ -706,3 +706,26 @@ data), which the PC Renut build compiles.
   - Quit, Exhibition again, LSU at Alabama at 12:30 PM. Tunnel (1458-1500 s): crimson and gold, facemasks. Impact
     Player (1668 s): crimson, facemasks. Field (1659 s): crimson and gold.
   - The slow motion as seen: the game clock went 4:59 to 4:56 over about 13-17 s of the kick return (both games).
+
+## The slow motion, measured on the PC (2026-12-09 07:50-)
+
+- cap20 (build 49, `--frame_cap=20`, the sd.sh route): 19.8 fps; the play-call screen's play clock 24 to 06 over 27 s,
+  0.67x = 20/30. The frame-locked parts (menus, pre-snap) advance at most 1/30 s a frame.
+- prof1 (`banjo_pc_profile_s=10`, uncapped): live play 53-57 fps even on the PC (game frames 17.4-18.7 ms). Busy
+  shares in play: F8000178 90-100 %, F8000174 72-82 %, the three job workers F80000E8/EC/F0 35-65 % (19-20 % of that
+  in their event wait), F8000140 30-64 %, renut render 35-86 %, Audio Worker c0 and F80001CC about 10 % each.
+- The delay census in play (PC): F8000174 works about 7 ms between 1 ms delays (about 110 a second, 20 % asleep);
+  Main XThread sleeps 5 ms in a loop (asleep 100 %); F8000108, F8000168, F8000170 poll at 1 ms (asleep 98-100 %).
+- prof4 (stack sampling of the running PC build, 250 samples a second, 95 s of play; scratch stack_sampler.py and a
+  fix to tools/pc_thread_stacks.py's SYMBOL_INFO size, which had made every lookup fail):
+  - F8000178, the render loop: sub_824FF6F8 > sub_8250F7D0 99 % > the frame's work item sub_8247E820 82 % (the same
+    function as finding 21's crash item) > sub_82465E30 72 % > sub_82463140 71 % (the scene's recording); Swap's
+    frames-ahead wait 13 %.
+  - F8000174: sub_824FF6F8 > sub_824F9EA8 > sub_82835178 > sub_82B656B0 71 % (> sub_82B65DC0 49 %, sub_82B64A28 47 %,
+    sub_8352B890 35 %); its 1 ms delays (sub_82AB01D8 > sub_83080D10 > KeDelayExecutionThread) 26 %.
+  - The workers: sub_82A256B0 > sub_82A25300 > the job runner sub_82A238B0 31-39 % (sub_830FC9B8 / 830F9868 /
+    830D7360 19 %); F8000140: sub_82BE6E90 26 %.
+- thr1 (F8000174 suspended 14 ms of every 20 ms from 262 s, scratch throttle.py): the whole game fell to about 20 fps
+  (the render loop waits for F8000174 every frame), yet the live play's game clock ran at about 1.0x (5:00 at 279 s,
+  4:53 at 285 s); only the play-call screen's play clock slowed (30 to 05 over 37 s, 0.68x, as cap20). So a low frame
+  rate does not make live plays slow on the PC, and the console's 0.36x at 36-47 fps must come from something else.

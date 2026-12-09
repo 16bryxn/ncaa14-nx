@@ -116,7 +116,9 @@ def threads(pid):
 
 def name_of(hproc, addr):
     sym = SYMBOL_INFO()
-    sym.SizeOfStruct = ctypes.sizeof(SYMBOL_INFO) - 512 + 1
+    # ncaa14-nx (2026-12-09): C's sizeof(SYMBOL_INFO), 88 (Name[1] padded to 8); the old "- 512 + 1" gave 89 and every
+    # lookup failed with ERROR_INVALID_PARAMETER (raw addresses only).
+    sym.SizeOfStruct = (SYMBOL_INFO.Name.offset + 1 + 7) & ~7
     sym.MaxNameLen = 500
     disp = ctypes.c_uint64(0)
     s = '0x%X' % addr

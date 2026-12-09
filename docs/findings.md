@@ -425,7 +425,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 21. A guest work item called with its callback already cleared (82A233B8): an intermittent crash in play on the PC
 
-- **Tag:** NCAA-ONLY. **Status:** found; not looked into.
+- **Tag:** NCAA-ONLY. **Status:** found; read (2026-12-09), not fixed.
 - **What:**
   - off1 (build 32, 2026-12-08 22:14, at 213 s in play) and rv2 (19:25): `[bad call] target 00000000 lr 82A233B8`,
     then `[FATAL] Call to invalid or unregistered function at guest address 0x00000000`. Two of about ten PC runs on
@@ -435,6 +435,16 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     the item ran twice, or was cleared while queued. A race between guest threads on a lock-free structure.
   - Candidates: the reservation emulation (ldarx/stdcx as a 64-bit compare-and-swap of the value is open to ABA), or
     host scheduling of a guest race the 360 never loses. Not seen yet on the Switch or in the emulator.
+  - 2026-12-09 (prof2, build 49, at about 170 s: a third time, the same site). The code read: the only caller,
+    sub_82A23798, pops a 64-bit slot whose high word is a counter it increments on every pop and whose low word is
+    the item (a tagged pointer: a value compare-and-swap cannot be fooled there, the counter differs). sub_82A23300
+    then bumps the item's own 64-bit state (high word: bit 0 a cancel flag, +2 a run count), calls +8 if not
+    cancelled, and stores 0 into +8. So the item was not popped twice through the ABA hole; more likely it was armed
+    and queued again while its first run was still going, and the first run's store of 0 landed before the second
+    run read +8. That is a guest race the 360's timing seldom loses, not a reservation bug. Not fixed: a fix would
+    have to change the game's own ordering (for example the store of 0 made conditional on the run count it saw),
+    which needs the arming side read first. The `[bad call]` line's ctr is stale (the recompiled bctrl calls through
+    r11 without updating ctx.ctr): 8247E820 is the previous item's function, not the failing one.
 
 ## 22. The Switch's "Game" post-processing precision read back NCAA's night map: pale night helmets
 
