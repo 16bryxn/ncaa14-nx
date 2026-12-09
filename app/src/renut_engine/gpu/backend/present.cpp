@@ -795,6 +795,7 @@ bool DiagTextureImageLocked(PresentImage &out) {
   struct Item {
     u32 va;
     float gamma;
+    int slot = -1;  // ncaa14-nx: "sN", fetch slot N of renut_diag_ps_constants's shader (DiagPsFetchHeaderLocked)
   };
   static const std::vector<Item> items = [] {
     std::vector<Item> list;
@@ -808,12 +809,16 @@ bool DiagTextureImageLocked(PresentImage &out) {
       const std::string item = v.substr(at, end - at);
       at = end + 1;
       const size_t g = item.find('@');
-      const u32 va = u32(std::strtoul(item.substr(0, g).c_str(), nullptr, 16));
+      const bool by_slot = !item.empty() && item[0] == 's';  // ncaa14-nx (2026-12-09)
+      const u32 va = by_slot ? 1u : u32(std::strtoul(item.substr(0, g).c_str(), nullptr, 16));
+      const int slot = by_slot ? int(std::strtoul(item.substr(1, g == std::string::npos ? g : g - 1).c_str(), nullptr,
+                                                  10) & 31u)
+                               : -1;
       float gamma = g == std::string::npos ? default_gamma : float(std::atof(item.substr(g + 1).c_str()));
       if (!(gamma > 0.0f) || gamma > 1000.0f)  // a gamma that cannot be read: the key's
         gamma = default_gamma;
       if (va)
-        list.push_back({va, gamma});
+        list.push_back({va, gamma, slot});
     }
     return list;
   }();
@@ -821,6 +826,7 @@ bool DiagTextureImageLocked(PresentImage &out) {
     return false;
   u32 va = items[0].va;
   float gamma = items[0].gamma;
+  int slot = items[0].slot;
   if (items.size() > 1) {
     static const auto start = std::chrono::steady_clock::now();
     static const int64_t period = std::clamp<int64_t>(REXCVAR_GET(banjo_renut_diag_show_cycle_s), 1, 3600);
@@ -840,7 +846,10 @@ bool DiagTextureImageLocked(PresentImage &out) {
       return false;
     va = items[size_t(index)].va;
     gamma = items[size_t(index)].gamma;
+    slot = items[size_t(index)].slot;
   }
+  if (slot >= 0)  // ncaa14-nx: "sN"
+    va = DiagPsFetchHeaderLocked(u32(slot));
   HostTexture *t = FindHostTextureLocked(va);
   if (!t || !t->texture || t->slot == UINT32_MAX || t->slot == kInvalidDescriptor ||
       t->dimension != TextureDimension::Tex2D || t->stacked)

@@ -658,3 +658,24 @@ data), which the PC Renut build compiles.
   read as a slow device, fix on): pale; r10bx (stall before, fix off): pale. Not the order: late data itself. The
   order fix stays (NT's semantics; no picture change seen).
 - `ncaa14_texture_whole_hash` now defaults false (it changes the picture: B64BBA20's updates; not the helmet fix).
+- Builds 44-46 (2026-12-09 05:20-06:00), the shell's textures by content: `[pstex]` gained each fetch's base-level
+  hash of guest memory (`whole`), the host texture's state, and (build 47) the file reads that landed in it.
+  - lc_ok/lc_pale, p45_ok/p45_pale: the CPU-made team textures (t3 1024x512, t4/t5 256x4096 DXT5) have the same bytes
+    in a crimson and a pale load. Two fetches differ: t1 (a 512x512 8_8_8_8 composite the GPU makes in the load and
+    is read back) and t6 (256x256 DXT5, 7 levels, from guest memory, not a resolve).
+  - The opponent was a confound: the timed input script lands its presses elsewhere when the menus are slow, so a slow
+    run plays another opponent (p45: Ole Miss, Auburn, Mississippi State; fast: LSU). The older runs settle it: wh1
+    (fast, Florida) crimson, hc1 (slow, Florida) white; rp_ps2 (fast, Auburn) crimson, r10a (slow, Auburn) pale.
+    f_left (build 46, fast, Mississippi State; the user watched it: "looks exactly as its supposed to") crimson.
+  - **t6 is the same in every crimson load** (whole 33B202D302B65CAA: p45_ok LSU, f_left Mississippi State) **and
+    different in every pale one** (p45_pale 5A954439..., p45_ver D9515BF0..., p45_st0 288428FE..., the last
+    Mississippi State as f_left). A texture the matchup does not change, whose guest bytes come out wrong after a
+    slow load: the lead.
+  - Ruled out: the readback streak rule (p45_st0, `ncaa14_readback_streak_frames = 0`: pale; the held streaks are
+    the 2048x256 crowd textures only); the store cards (p45_ver, `banjo_renut_store_cards_verify`: 0 textures changed
+    under clean cards; pale).
+- Finding 8's "left" (the float-format destinations' small levels): DrawResolveCopy refused the staging image of a
+  converting level resolve, because GetScratchTarget made a colour target without marking it one (render_target
+  false). Marked now (`ncaa14_resolve_levels_convert`, default true; build 45). Those destinations are NCAA's 256x256
+  (7 levels) and 64x64 (5 levels) 8_8_8_8 targets, kept R16G16B16A16_UNORM on the PC (84 level resolves left out a
+  load before).

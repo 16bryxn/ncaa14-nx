@@ -214,8 +214,15 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - plume's Vulkan framebuffer takes a level-0 view of a multi-level colour attachment (`plume_vulkan.cpp`
     `colorLevelViews`). Before, the attachment's view covered every level, which Vulkan rejects. deko3d already uses
     mipLevelOffset.
-- **Left:** a level resolve into a destination kept in a float host format (64x64 and 256x256, guest format 11 /
-  host 20) is still left out and counted. The converting copy does not take those yet.
+- **Left, then fixed (2026-12-09, build 45, `ncaa14_resolve_levels_convert`, on):** a level resolve into a destination
+  kept in another host format was left out and counted: NCAA's 256x256 (7 levels) and 64x64 (5 levels) 8_8_8_8
+  targets, kept R16G16B16A16_UNORM on the PC (the log's "format 11 / 20" is host 11 R16G16B16A16_UNORM against the
+  surface's 20 R8G8B8A8_UNORM, not a float format), 84 level resolves a load. The converting path draws into a
+  staging image first (ResolveStagingLocked, a shared scratch target), and DrawResolveCopy refuses a destination not
+  marked as a colour target: GetScratchTarget created it with RENDER_TARGET but left `render_target` false.
+  textures.cpp marks it now. f_left (build 46): 16,384 level resolves copied, 0 left out; the user watched the run:
+  "looks exactly as its supposed to". On the Switch ("Game" precision) those targets are 8-bit, so this path never
+  ran there.
 - **Verified:** the user: "the crowd looks good now".
 
 ## 9. A fence completes once the render thread has recorded the work, not once the GPU ran it

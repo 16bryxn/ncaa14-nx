@@ -381,6 +381,10 @@ HostTexture *GetDepthSliceScratchLocked(const HostTexture &like);
 
 // Existing host texture for a guest texture VA, or nullptr.
 HostTexture *FindHostTextureLocked(u32 texture_va);
+// ncaa14-nx (2026-12-09, the pale shells): the texture header bound at fetch slot 'slot' of renut_diag_ps_constants's
+// pixel shader at its last [pstex] line, for banjo_renut_diag_show_texture's "sN" entries (headers move from run to run).
+void SetDiagPsFetchHeaderLocked(u32 slot, u32 header);
+u32 DiagPsFetchHeaderLocked(u32 slot);
 // vivapinata-nx (2026-11-11): 't''s texels as stored (no swizzle, no red-blue swap), or kInvalidDescriptor.
 uint32_t RawViewSlotLocked(HostTexture &t);
 

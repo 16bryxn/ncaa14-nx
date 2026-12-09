@@ -13493,6 +13493,86 @@ bool DrawLogFrameLocked(uint64_t frame) {
   return frame <= first_frame + 1;
 }
 
+// ncaa14-nx (2026-12-09, the pale shells): the guest file reads (their physical range and start time), kept while
+// renut_diag_ps_constants is set (the last 65536), so a [pstex] line can name the reads that landed in a texture.
+struct ReadNote {
+  u32 phys = 0, bytes = 0;
+  int64_t ms = 0;  // since the first read noted
+};
+std::mutex g_read_notes_mutex;
+std::vector<ReadNote> g_read_notes;
+size_t g_read_notes_next = 0;
+void NoteGuestFileRead(uint32_t guest_buffer, uint32_t bytes) {
+  static const bool on = !REXCVAR_GET(renut_diag_ps_constants).empty();
+  if (!on || guest_buffer < 0xA0000000u || !bytes)
+    return;  // only reads into the physical views
+  const u32 phys = (guest_buffer & 0x1FFFFFFFu) + (guest_buffer >= 0xE0000000u ? 0x1000u : 0u);
+  static const auto start = std::chrono::steady_clock::now();
+  const int64_t ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  std::lock_guard lock(g_read_notes_mutex);
+  if (g_read_notes.size() < 65536)
+    g_read_notes.push_back({phys, bytes, ms});
+  else
+    g_read_notes[g_read_notes_next] = {phys, bytes, ms};
+  g_read_notes_next = (g_read_notes_next + 1) & 65535u;
+}
+// The noted reads overlapping [phys, phys + bytes): how many, and the last 4 (start time, offset into the range, size).
+std::string ReadsInto(u32 phys, u64 bytes) {
+  std::lock_guard lock(g_read_notes_mutex);
+  std::vector<ReadNote> hits;
+  for (const ReadNote &r : g_read_notes)
+    if (u64(r.phys) < u64(phys) + bytes && u64(r.phys) + r.bytes > phys)
+      hits.push_back(r);
+  std::sort(hits.begin(), hits.end(), [](const ReadNote &a, const ReadNote &b) { return a.ms < b.ms; });
+  std::string out = fmt::format("{} reads", hits.size());
+  for (size_t i = hits.size() > 4 ? hits.size() - 4 : 0; i < hits.size(); ++i)
+    out += fmt::format(" [{:.3f}s {:+X} {}]", double(hits[i].ms) / 1000.0, i64(hits[i].phys) - i64(phys),
+                       hits[i].bytes);
+  return out;
+}
+
+// The textures a pixel shader's fetches bind ([pstex], [tgtdraw]).
+std::string PsFetchesLine(const ShaderRecord *ps, const SharedConstants &sc, const TextureFetch *fetches,
+                          const GuestDevice &device) {
+  std::string tex;
+  if (!ps || !ps->entry || !fetches)
+    return tex;
+  for (u32 bits = ps->entry->textureFetchMask; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    if (r >= d3d::kTextureFetchSlots)
+      break;
+    const TextureFetch &f = fetches[r];
+    u32 w = 0, h = 0, d = 0;
+    f.Size(w, h, d);
+    // ncaa14-nx (2026-12-09, the pale shells): a fingerprint of the base level's first 16 KB of guest memory, to tell
+    // a pale load's textures from a crimson one's.
+    // 2026-12-09: and of the whole base level (its texels' bytes, at most 4 MB), and the host texture bound there.
+    const uint32_t base = f.BasePage() << 12;
+    const uint64_t content = base ? banjo::renut_gpu::ContentHash64(GuestPhysicalPtr<const u8>(base), 16384) : 0;
+    const u32 fmt_id = u32(f.Format());
+    const uint64_t texel_bits = fmt_id == 18 ? 4 : (fmt_id == 19 || fmt_id == 20) ? 8 : fmt_id == 6 ? 32 : 0;
+    const uint64_t level_bytes = std::min<uint64_t>(uint64_t(w) * h * texel_bits / 8, 4u << 20);
+    const uint64_t whole = base && level_bytes && base + level_bytes <= 0x20000000u
+                               ? banjo::renut_gpu::ContentHash64(GuestPhysicalPtr<const u8>(base), level_bytes)
+                               : 0;
+    const u32 header = device.U32(d3d::kDeviceOffsetTextures + r * 4);
+    const HostTexture *ht = FindHostTextureLocked(header);
+    tex += fmt::format(" t{}: header {:08X} base {:08X} fmt {} {}x{} exp {} signs {:02X} ti {:08X} si {:08X} "
+                       "data {:016X} whole {:016X} host {} file {};", r,
+                       header, base, fmt_id, w, h,
+                       f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r],
+                       content, whole,
+                       ht ? fmt::format("(gpu {} rt {} resolves {} levels {}/{:X} fmt {} up {} hash {:016X} used {})",
+                                        int(ht->gpu_written), int(ht->render_target), ht->resolves, ht->mip_levels,
+                                        ht->levels_resolved, int(ht->host_format), int(ht->uploaded),
+                                        ht->content_hash, ht->used_frame)
+                          : std::string("none"),
+                       base ? ReadsInto(base, std::max<uint64_t>(level_bytes, 4096)) : std::string("-"));
+  }
+  return tex;
+}
+
 // banjo-nx (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): banjo_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
 // Port 444 (2026-11-30; Theft4-NX's U12 / U13, renut_diag_ps_constants "HASH:FIRST-LAST"): every 5 s, the float
@@ -13545,25 +13625,81 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
   RGPU_INFO("[psconst] ps {:016X}:{}", spec.hash, line);
   if (!ps->entry || !fetches)
     return;
-  std::string tex;
-  for (u32 bits = ps->entry->textureFetchMask; bits; bits &= bits - 1) {
-    const u32 r = u32(std::countr_zero(bits));
-    if (r >= d3d::kTextureFetchSlots)
-      break;
-    const TextureFetch &f = fetches[r];
-    u32 w = 0, h = 0, d = 0;
-    f.Size(w, h, d);
-    // ncaa14-nx (2026-12-09, the pale shells): a fingerprint of the base level's first 16 KB of guest memory, to tell
-    // a pale load's textures from a crimson one's.
-    const uint32_t base = f.BasePage() << 12;
-    const uint64_t content = base ? banjo::renut_gpu::ContentHash64(GuestPhysicalPtr<const u8>(base), 16384) : 0;
-    tex += fmt::format(" t{}: header {:08X} base {:08X} fmt {} {}x{} exp {} signs {:02X} ti {:08X} si {:08X} "
-                       "data {:016X};", r,
-                       device.U32(d3d::kDeviceOffsetTextures + r * 4), base, u32(f.Format()), w, h,
-                       f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r],
-                       content);
-  }
+  const std::string tex = PsFetchesLine(ps, sc, fetches, device);
+  for (u32 r = 0; r < 32 && r < d3d::kTextureFetchSlots; ++r)  // banjo_renut_diag_show_texture's "sN"
+    SetDiagPsFetchHeaderLocked(r, device.U32(d3d::kDeviceOffsetTextures + r * 4));
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
+}
+
+// ncaa14-nx (2026-12-09, the pale shells): every draw into a colour target of one size ("WxH:FROM-UNTIL", seconds from
+// the first draw or resolve), its shaders and the textures its pixel shader binds ([tgtdraw]); the resolves into a
+// destination of that size, with their source ([tgtresolve]), whose size's draws are logged from then on too. Up to
+// 4000 lines. Empty: off.
+REXCVAR_DEFINE_STRING(ncaa14_diag_target_draws, "", "Banjo/Renut",
+                      "ncaa14-nx diagnostic: draws into a colour target of this size, \"WxH:FROM-UNTIL\" (seconds), "
+                      "logged with their textures ([tgtdraw]). Empty: off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct TargetDrawSpec {
+  u32 w = 0, h = 0, from = 0, until = 0;
+};
+const TargetDrawSpec &TargetDrawsSpec() {
+  static const TargetDrawSpec spec = [] {
+    TargetDrawSpec out;
+    const std::string &v = REXCVAR_GET(ncaa14_diag_target_draws);
+    if (!v.empty() && std::sscanf(v.c_str(), "%ux%u:%u-%u", &out.w, &out.h, &out.from, &out.until) != 4) {
+      RGPU_WARN("ncaa14_diag_target_draws \"{}\" is not WxH:FROM-UNTIL: off", v);
+      out = {};
+    }
+    return out;
+  }();
+  return spec;
+}
+bool TargetDrawsLogOn() {
+  static const bool on = TargetDrawsSpec().w != 0;
+  return on;
+}
+// Seconds since the first call, and whether that is in the spec's window.
+bool TargetDrawsWindow(int64_t &s) {
+  static const auto start = std::chrono::steady_clock::now();
+  s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
+  return s >= TargetDrawsSpec().from && s < TargetDrawsSpec().until;
+}
+std::vector<std::pair<u32, u32>> g_target_draw_sources;  // the sizes of surfaces resolved into a WxH destination
+uint32_t g_target_draw_lines = 0;
+// A resolve into a destination of the spec's size: its source surface ([tgtresolve]); draws into surfaces of that
+// size are logged from then on, too.
+void NoteTargetResolveLocked(const HostSurface *surface, const HostTexture *dest, u32 dest_va, u32 level) {
+  const TargetDrawSpec &spec = TargetDrawsSpec();
+  int64_t s = 0;
+  if (!surface || !dest || dest->width != spec.w || dest->height != spec.h || !TargetDrawsWindow(s) ||
+      g_target_draw_lines >= 4000)
+    return;
+  ++g_target_draw_lines;
+  RGPU_INFO("[tgtresolve] frame {} {}s: {:08X} ({}x{} fmt {} samples {}) -> {:08X} level {} (base page {:05X})",
+            TextureFrameLocked(), s, surface->guest_va, surface->width, surface->height, int(surface->format),
+            int(surface->samples), dest_va, level, dest->base_page);
+  const std::pair<u32, u32> size{surface->width, surface->height};
+  if (!(size.first >= 1280 && size.second >= 720) &&  // not the screen's (its every draw)
+      std::find(g_target_draw_sources.begin(), g_target_draw_sources.end(), size) == g_target_draw_sources.end())
+    g_target_draw_sources.push_back(size);
+}
+void LogTargetDraw(const ShaderRecord *vs, const ShaderRecord *ps, const Targets &targets, const SharedConstants &sc,
+                   const TextureFetch *fetches, const GuestDevice &device) {
+  const TargetDrawSpec &spec = TargetDrawsSpec();
+  const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
+  if (!spec.w || !c0 || g_target_draw_lines >= 4000)
+    return;
+  const std::pair<u32, u32> size{c0->width, c0->height};
+  if (!(c0->width == spec.w && c0->height == spec.h) &&
+      std::find(g_target_draw_sources.begin(), g_target_draw_sources.end(), size) == g_target_draw_sources.end())
+    return;
+  int64_t s = 0;
+  if (!TargetDrawsWindow(s))
+    return;
+  ++g_target_draw_lines;
+  RGPU_INFO("[tgtdraw] frame {} {}s: vs {:016X} ps {:016X} target {:08X} {}x{} fmt {}:{}", TextureFrameLocked(), s,
+            vs ? vs->hash : 0, ps ? ps->hash : 0, c0->guest_va, c0->width, c0->height, int(c0->format),
+            PsFetchesLine(ps, sc, fetches, device));
 }
 
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
@@ -20137,6 +20273,9 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   static const bool ps_constants_log = !REXCVAR_GET(renut_diag_ps_constants).empty();
   if (ps_constants_log) [[unlikely]]
     LogPsConstants(ps, ps_constants, sc, draw_fetches.f, device);
+  static const bool target_draws_log = !REXCVAR_GET(ncaa14_diag_target_draws).empty();
+  if (target_draws_log) [[unlikely]]
+    LogTargetDraw(vs, ps, targets, sc, draw_fetches.f, device);
   if (draw_log) {
     DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
     if (DiagSkipShaders(vs ? vs->hash : 0, ps ? ps->hash : 0)) [[unlikely]]
@@ -20428,12 +20567,25 @@ bool ScreenDerivedSize(u32 w, u32 h) {
 bool RectStreakHeldLocked(const HostTexture *dest, u32 level) {
   const u64 key = u64(dest->base_page) << 4 | (level & 15u);  // its memory (one header takes many in turn)
   RectStreak &st = g_rect_streaks[key];
-  if (st.last_frame + 1 == g_readback_frames)
-    ++st.frames;
-  else if (st.last_frame != g_readback_frames)
-    st.frames = 0;
-  st.last_frame = g_readback_frames;
   static const uint64_t streak = uint64_t(REXCVAR_GET(ncaa14_readback_streak_frames));
+  // ncaa14-nx (2026-12-09, the pale shells of slow loads): each held streak's start and end, up to 400 lines.
+  static uint64_t logged = 0;
+  if (st.last_frame + 1 == g_readback_frames) {
+    ++st.frames;
+  } else if (st.last_frame != g_readback_frames) {
+    if (streak && st.frames >= streak && logged < 400) {
+      ++logged;
+      RGPU_INFO("[ncaa14] readback streak of {:08X} ({}x{} level {}) ended after {} frames, frame {}", dest->guest_va,
+                dest->width, dest->height, level, st.frames + 1, g_readback_frames);
+    }
+    st.frames = 0;
+  }
+  st.last_frame = g_readback_frames;
+  if (streak && st.frames == streak && logged < 400) {
+    ++logged;
+    RGPU_INFO("[ncaa14] readback streak of {:08X} ({}x{} level {}) held from frame {}", dest->guest_va, dest->width,
+              dest->height, level, g_readback_frames);
+  }
   return streak != 0 && st.frames >= streak;
 }
 // ncaa14-nx (2026-12-08, console run 1: no facemasks, pale night helmets; the emulator the same, the PC right): would a
@@ -25533,6 +25685,8 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
       HostSurface *fused_from = S4CaptureActive() ? nullptr : FusedEncodeSourceLocked(surface, dest, dest_level, dest_slice);
       if (!fused_from)
         SyncColorViewLocked(surface);  // halo3-nx (2026-11-03)
+      if (TargetDrawsLogOn()) [[unlikely]]
+        NoteTargetResolveLocked(surface, dest, dest_texture_va, dest_level);  // ncaa14_diag_target_draws
       if (S4CaptureActive()) [[unlikely]]
         S4CaptureResolveSourceLocked(surface, dest);  // S4ep2-XBLA-nx: the frame captures (after the view carry-over)
       ClearRect src;
@@ -26224,6 +26378,7 @@ struct ReadWaitStats {
 } g_read_wait;
 
 void BeforeGuestFileRead(uint32_t guest_buffer, uint32_t bytes) {
+  NoteGuestFileRead(guest_buffer, bytes);  // ncaa14-nx (2026-12-09): renut_diag_ps_constants's [pstex] file reads
   static const bool on = REXCVAR_GET(renut_read_waits_exports);
   const auto t0 = std::chrono::steady_clock::now();
   const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t0.time_since_epoch()).count();

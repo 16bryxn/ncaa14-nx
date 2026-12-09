@@ -55,6 +55,14 @@ REXCVAR_DEFINE_BOOL(ncaa14_resolve_levels, true, "Banjo/Renut",
                     "is copied into level n (NCAA's crowd textures; before, it landed in level 0's corner and the "
                     "stands flickered). false: one level, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// ncaa14-nx (2026-12-09, finding 8's "left"): the staging image of a converting level resolve is marked a colour target
+// (GetScratchTarget), so a level resolve into a destination kept in another format is drawn into it and copied into the
+// level. false: left out, as before.
+REXCVAR_DEFINE_BOOL(ncaa14_resolve_levels_convert, true, "Banjo/Renut",
+                    "ncaa14-nx: a resolve into level n of a destination kept in another host format (NCAA's 256x256 "
+                    "and 64x64 targets with levels, R16G16B16A16 on the PC) is converted into it. false: left out, as "
+                    "before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(ncaa14_resolve_levels_from_memory, true, "Banjo/Renut",
                     "ncaa14-nx: a multi-level resolve destination's levels no resolve wrote (the game makes them on "
                     "the CPU: NCAA's jersey number mask) are taken from guest memory when it is sampled, and again when "
@@ -697,7 +705,8 @@ bool ReuploadDue(const HostTexture &t) {
   static uint64_t count = 0;
   if (!done.try_emplace(&t, true).second)
     return false;
-  if ((++count & (count - 1)) == 0)
+  ++count;
+  if ((count & (count - 1)) == 0)
     RGPU_INFO("[ncaa14] re-upload (ncaa14_diag_reupload_at_s {}): {} textures uploaded again from guest memory",
               at_s, count);
   return true;
@@ -2701,6 +2710,18 @@ HostTexture *FindHostTextureLocked(u32 texture_va) {
   return it != g_textures.end() ? it->second.get() : nullptr;
 }
 
+// ncaa14-nx (2026-12-09): see textures.h.
+namespace {
+u32 g_diag_ps_fetch_headers[32] = {};
+}  // namespace
+void SetDiagPsFetchHeaderLocked(u32 slot, u32 header) {
+  if (slot < 32)
+    g_diag_ps_fetch_headers[slot] = header;
+}
+u32 DiagPsFetchHeaderLocked(u32 slot) {
+  return slot < 32 ? g_diag_ps_fetch_headers[slot] : 0;
+}
+
 // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling): a slot that reads 't''s texels as stored: a view with the
 // x, y, z, w mapping and no red-blue swap whatever the texture's own view does (2026-11-12: the RGBA8 resolve destinations
 // are viewed with red and blue swapped, so the swizzle views could not serve). A copy through it into a texture of the
@@ -3483,6 +3504,12 @@ ScratchTarget *GetScratchTarget(plume::RenderFormat format, uint32_t width, uint
   t.host_format = format;
   t.width = t.alloc_width = width;
   t.height = t.alloc_height = height;
+  // ncaa14-nx (2026-12-09, finding 8's "left"): created as a colour target, and marked one. Unmarked, DrawResolveCopy
+  // refused it as the staging image of a converting level resolve (render_target false), and every level resolve
+  // into a destination kept in another format was left out (NCAA's 256x256 and 64x64 8_8_8_8 targets with levels,
+  // kept R16G16B16A16_UNORM on the PC: 84 left out in each run's load).
+  static const bool marked = REXCVAR_GET(ncaa14_resolve_levels_convert);
+  t.render_target = marked;
   const plume::RenderTexture *targets[] = {t.texture.get()};
   scratch->framebuffer = device->createFramebuffer(plume::RenderFramebufferDesc(targets, 1));
   if (!scratch->framebuffer) {

@@ -78,6 +78,11 @@ REXCVAR_DEFINE_INT32(ncaa14_io_read_fixed_us, 0, "Filesystem",
 REXCVAR_DEFINE_BOOL(ncaa14_io_read_stall_before, false, "Filesystem",
                     "Diagnostic: ncaa14_io_read_fixed_us's sleep before the read (inside it, as a slow device) "
                     "rather than after it, between the read's completion notice and its status block");
+// ncaa14-nx (2026-12-09): the stalls from this many seconds after the first read, so the menus (and where a timed
+// input script's presses land: the opponent) are a fast run's and only the game's load is slow.
+REXCVAR_DEFINE_INT32(ncaa14_io_read_stall_after_s, 0, "Filesystem",
+                     "Diagnostic: ncaa14_io_read_fixed_us only from this many seconds after the first read; 0 = from "
+                     "the start");
 // ncaa14-nx (2026-12-09, the white helmet shells): XFile::Read told the file's completion ports and signalled the file
 // before NtReadFile wrote the I/O status block (and set the event), so a waiter could wake to the status block as the
 // game left it (STATUS_PENDING written before an overlapped read). NT writes the status block first.
@@ -881,7 +886,13 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
         pre(buffer.guest_address(), buffer_length);  // port 549
       const uint64_t io_us_start = NowUs();
       static const bool stall_before = REXCVAR_GET(ncaa14_io_read_stall_before);
-      const int32_t stall_us = REXCVAR_GET(ncaa14_io_read_fixed_us);
+      int32_t stall_us = REXCVAR_GET(ncaa14_io_read_fixed_us);
+      if (stall_us > 0) {
+        static const uint64_t first_us = io_us_start;
+        static const int32_t after_s = REXCVAR_GET(ncaa14_io_read_stall_after_s);
+        if (after_s > 0 && io_us_start - first_us < uint64_t(after_s) * 1000000u)
+          stall_us = 0;
+      }
       if (stall_before && stall_us > 0)
         std::this_thread::sleep_for(std::chrono::microseconds(stall_us));  // ncaa14-nx: inside the read, as a device
       result = file->Read(buffer.guest_address(), buffer_length,
