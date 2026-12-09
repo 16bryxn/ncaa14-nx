@@ -452,3 +452,28 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   hand-over refusal are unchanged (they are still copied on the host, as on the PC).
 - **Not explained by it:** the missing facemasks in the emulator and on the console (the PC at "Game" kept them), and
   the PC's own intermittent white helmets at "High" (dl_pc, cap30).
+
+## 23. deko3d left the missing-input stream's elements a constant zero: no facemasks on the Switch
+
+- **Tag:** RENUT (Renut's zero stream on slot 16; plume deko3d's 16 vertex buffers). **Status:** fixed (build 24,
+  `ncaa14_deko3d_zero_stream_slot`, default true); the emulator checked (nx26, the user: facemasks back).
+- **What:**
+  - Renut feeds every vertex shader input a declaration lacks from a stride-0 stream on slot 16 (kZeroStreamSlot =
+    kMaxVertexStreams), holding (0, 0, 0, 1) since keflings_renut_missing_input_w1. deko3d has vertex buffers 0-15
+    only; plume's pipeline builder leaves an element on slot 16 or above a constant zero (`isFixed`, asura-nx's
+    vtxSlotBound) and setVertexBuffers drops a bind there. So on deko3d a missing input read (0, 0, 0, 0).
+  - NCAA's close-up facemask (vs C5AB1B2272004AFF, ps 122D40AC9A02BA85) is skinned: position = the four blend weights
+    times four bone matrices. Its declaration (stride 24: SNORM16 position, normal, half texcoord, 8_8_8_8 indices,
+    all bone 19) has no BLENDWEIGHT0. With (0, 0, 0, 1) the weights pick bone 19; with zeros every position is 0 and
+    the draw covers no pixel. Bumper, clips and chinstrap are other draws.
+  - Found by: skipping pixel shaders on the PC until the facemask went (fm3-fm8); the draw is issued on the Switch
+    with the PC's raster words, vertex layout, first vertices and constants (nx24, `ncaa14_diag_force_ps`, the
+    stream dump with its elements); drawn with the depth test ALWAYS it still showed nothing (nx25); the PC with
+    `keflings_renut_missing_input_w1 = false` lost its facemasks the same way (fm11).
+  - Not it: the depth bias (none: mode control 00018002, both offsets off), the depth mode (deko3d 0..1), the depth
+    format (nx23, 32-bit float), the fast path (nx24, every draw on the full path), the 8 alpha-to-coverage shaders.
+- **Fix:** on deko3d the layout's zero stream (HostVertexLayout::zero_slot) is the highest of streams 0-15 the
+  layout leaves free (slot 16 when all are used); the pipeline takes the slot from its elements (so a layout decoded
+  from the pipeline list has it too) and both bind paths bind the zero view there. The PC keeps slot 16 (pixel
+  identical). The layout hashes change (slotIndex is hashed): pipeline lists made by earlier builds no longer match
+  and are rebuilt; a console package needs its list made again.

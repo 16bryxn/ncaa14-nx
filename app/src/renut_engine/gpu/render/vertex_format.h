@@ -100,6 +100,9 @@ struct HostVertexLayout {
   // banjo-nx (2026-10-28, ARM audit): first (it followed the 512 bytes of streams; read at every whole-buffer draw).
   u32 used_mask = 0;  // banjo-nx (2026-10-20, from sa2-nx): bit s = streams[s].used (BindStreams walks it)
   HostVertexStream streams[kMaxVertexStreams];
+  // ncaa14-nx (2026-12-09, ncaa14_deko3d_zero_stream_slot): the input slot of the missing-input stream for this
+  // layout: kZeroStreamSlot, or on deko3d (vertex buffers 0-15 only) the highest stream the layout leaves free.
+  u32 zero_slot = kZeroStreamSlot;
   std::vector<plume::RenderInputElement> input_elements;  // semantic names are static strings
 };
 

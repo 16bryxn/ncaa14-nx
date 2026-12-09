@@ -44,6 +44,7 @@ bool VertexFiniteOn();  // banjo_renut_vertex_finite (vivapinata-nx)
 bool EdramClearOverlapOn();  // vivapinata_edram_clear_overlap (vivapinata-nx)
 bool DepthCoversColourOn();  // rr6_depth_covers_colour (rr6-nx)
 bool MissingInputW1On();  // keflings_renut_missing_input_w1 (keflings-nx)
+bool Deko3DZeroStreamSlotOn();  // ncaa14_deko3d_zero_stream_slot (ncaa14-nx, 2026-12-09)
 bool LoopConstantsOn();  // halo3_renut_loop_constants (halo3-nx)
 bool UserClipPlaneOn();  // rr6_user_clip_plane (rr6-nx, vivapinata-nx)
 bool XmaCacheGovernorOn();  // blur_xma_cache_governor (blur-nx): the XMA frame cache under the memory governor

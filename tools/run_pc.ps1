@@ -10,7 +10,7 @@
 # (a fresh profile: an empty folder); -License N passes --license_mask=N (an XBLA game: 1 the full game, 0 the
 # trial; the SDK's default is 0). Not given: not passed.
 param([int]$Seconds = 90, [string]$Name = "run", [int]$Every = 15, [string]$Extra = "", [switch]$Visible,
-      [string]$Game = "D:/ncaa14/game", [int]$License = -1, [string]$UserData = "", [string]$Backend = "vulkan")
+      [string]$Game = "D:/ncaa14/game", [int]$License = -1, [string]$UserData = "", [string]$Backend = "vulkan", [int]$Max = 60)
 # ncaa14-nx (2026-12-08): -Backend, passed as --renut_gpu_backend (default vulkan). The cvar's own default is d3d12,
 # which on NCAA draws black jerseys, empty stands and half-black turf: rv2 and rv3base ran there by mistake.
 $root = Split-Path -Parent $PSScriptRoot
@@ -23,7 +23,7 @@ Remove-Item $log -ErrorAction SilentlyContinue
 $min = if ($Visible) { "false" } else { "true" }
 $args = @("--log_file=$log", "--audio_mute=true", "--window_start_minimized=$min", "--fullscreen=false",
           "--game_data_root=$Game", "--user_data_root=$(if ($UserData) { $UserData } else { "$root/out/pc_user" })",
-          "--nfsmw_captura_cada_s=$Every", "--nfsmw_captura_max=60", "--log_file_writer=false",
+          "--nfsmw_captura_cada_s=$Every", "--nfsmw_captura_max=$Max", "--log_file_writer=false",
           "--renut_gpu_backend=$Backend") +
         @(if ($License -ge 0) { "--license_mask=$License" }) +
         @($Extra -split ' ' | Where-Object { $_ })

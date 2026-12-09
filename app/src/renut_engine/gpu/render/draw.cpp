@@ -7662,6 +7662,17 @@ bool StreamDumpLog(const ShaderRecord &vs, u32 stream, const StreamSource &src, 
             "draw count {}: guest {}host {}",
             vs.hash, stream, src.cpu_address, src.stride, hs.host_stride, src.endian, first, count, call.primitive,
             call.count, guest_words, host_words);
+  // ncaa14-nx (2026-12-09, the facemasks): the stream's elements, the declaration as the host layout has it.
+  std::string elements;
+  for (const HostVertexElement &e : hs.elements)
+    elements += fmt::format(" [usage {}/{} loc {} guest +{} host +{} size {} host fmt {} conv {} swap {} comps {} "
+                            "xenos fmt {} signed {} int {} swizzle {}{}{}{}]",
+                            e.usage, e.usage_index, e.location, e.guest_offset, e.host_offset, e.host_size,
+                            int(e.host_format), int(e.conversion), e.swap_halves, e.components, e.type.format,
+                            e.type.is_signed, e.type.is_integer, e.type.swizzle[0], e.type.swizzle[1],
+                            e.type.swizzle[2], e.type.swizzle[3]);
+  RGPU_INFO("[streamdump] vs {:016X} stream {}: {} elements, guest vertex bytes {}, locations {:08X}:{}", vs.hash,
+            stream, hs.elements.size(), hs.guest_vertex_bytes, hs.location_mask, elements);
   return true;
 }
 
@@ -9265,7 +9276,7 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
     FillMissingInputDefaults(g_bound.zero_stream.cpu);  // keflings-nx (2026-10-30)
   }
   const plume::RenderVertexBufferView zero_view(g_bound.zero_stream.ref, kZeroStreamSize);
-  const plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0);
+  const plume::RenderInputSlot zero_slot(layout.zero_slot, 0);  // ncaa14-nx: kZeroStreamSlot, or a free one on deko3d
   SetVertexBuffer(cmd, zero_view, zero_slot);
   return true;
 }
@@ -9418,7 +9429,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     FillMissingInputDefaults(g_bound.zero_stream.cpu);  // keflings-nx (2026-10-30)
   }
   const plume::RenderVertexBufferView zero_view(g_bound.zero_stream.ref, kZeroStreamSize);
-  const plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0);
+  const plume::RenderInputSlot zero_slot(layout.zero_slot, 0);  // ncaa14-nx: kZeroStreamSlot, or a free one on deko3d
   SetVertexBuffer(cmd, zero_view, zero_slot);
   return true;
 }
@@ -10805,6 +10816,36 @@ namespace {
   return s;
 }
 
+// ncaa14-nx (2026-12-09, the missing facemasks; ps 122D40AC9A02BA85 is the close-up facemask): "HASH" or
+// "HASH:FLAGS". The draws of pixel shader HASH log their raster words every 5 s ([forceps]: mode control with the
+// polygon offset enables, the bias words, depth control and depth info), and with FLAGS are drawn differently:
+// d, the depth test ALWAYS with no depth write; c, no culling. While set, every draw takes the full path (the
+// deko3d fast path does not make keys). Empty: off. A diagnostic: d and c change the picture.
+REXCVAR_DEFINE_STRING(ncaa14_diag_force_ps, "", "Banjo/Renut",
+                      "Diagnostic: \"HASH[:FLAGS]\": the draws of this pixel shader log their raster words ([forceps]); "
+                      "FLAGS d = depth test ALWAYS, no depth write; c = no culling. Every draw takes the full path")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct ForcePsSpec {
+  uint64_t hash = 0;
+  bool depth = false, cull = false;
+};
+const ForcePsSpec &ForcePs() {
+  static const ForcePsSpec spec = [] {
+    ForcePsSpec out;
+    const std::string v = REXCVAR_GET(ncaa14_diag_force_ps);
+    if (v.empty())
+      return out;
+    out.hash = std::strtoull(v.c_str(), nullptr, 16);
+    const size_t colon = v.find(':');
+    const std::string flags = colon == std::string::npos ? std::string() : v.substr(colon + 1);
+    out.depth = flags.find('d') != std::string::npos;
+    out.cull = flags.find('c') != std::string::npos;
+    RGPU_INFO("[forceps] ps {:016X}: depth ALWAYS {}, no culling {}", out.hash, out.depth, out.cull);
+    return out;
+  }();
+  return spec;
+}
+
 PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const ShaderRecord *ps,
                     const VertexDeclarationRecord *declaration, const Targets &t, u32 primitive,
                     bool per_instance, const u32 *booleans, u32 alpha_test_func, const FetchSpec &fetch_spec) {
@@ -10873,6 +10914,28 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
   if (primitive == kRectangleList && banjo::renut_gpu::IlomiloRectDepthClampOn())
     key.mode_control |= 8u;
   key.alpha_to_coverage = (u32(cp.ColorControl) >> 4) & 1;
+  // ncaa14-nx (2026-12-09, ncaa14_diag_force_ps): the named pixel shader's raster words, and its d / c flags.
+  if (const ForcePsSpec &force = ForcePs(); force.hash && ps && ps->hash == force.hash) [[unlikely]] {
+    static auto next = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next) {
+      next = now + std::chrono::seconds(5);
+      const auto *words = reinterpret_cast<const be_u32 *>(dev.m_PointPacket);
+      const u32 scale = words[0], offset = words[1];
+      RGPU_INFO("[forceps] ps {:016X} vs {:016X} prim {}: mode control {:08X} (cull front {} back {}, front face "
+                "{}, poly offset front {} back {}), poly offset scale {:08X} ({:.6g}) offset {:08X} ({:.6g}), "
+                "depth control {:08X}, depth info {:08X}, depth format {}, colour mask {:04X}",
+                ps->hash, vs ? vs->hash : 0, primitive, u32(cp.ModeControl), u32(cp.ModeControl) & 1,
+                (u32(cp.ModeControl) >> 1) & 1, (u32(cp.ModeControl) >> 2) & 1, (u32(cp.ModeControl) >> 11) & 1,
+                (u32(cp.ModeControl) >> 12) & 1, scale, std::bit_cast<float>(scale), offset,
+                std::bit_cast<float>(offset), key.depth_control, u32(dev.m_DestinationPacket.DepthInfo),
+                int(key.depth_format), key.color_mask);
+    }
+    if (force.depth && key.depth_control)
+      key.depth_control = (key.depth_control & ~0x74u) | 0x70u;  // ZFUNC ALWAYS (bits 4-6), Z_WRITE_ENABLE (bit 2) off
+    if (force.cull)
+      key.mode_control &= ~3u;  // CULL_FRONT, CULL_BACK
+  }
   if (primitive == kRectangleList) {
     if (State().rectangle_list_gs)
       key.rectangle_list = 1;
@@ -14738,7 +14801,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     c.on = REXCVAR_GET(banjo_renut_fast_draw) && REXCVAR_GET(banjo_renut_persistent_shared) &&
            REXCVAR_GET(banjo_renut_fetch_data_unread) && REXCVAR_GET(banjo_renut_chain_reuse);
     c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0 ||
-                 !REXCVAR_GET(renut_diag_ps_constants).empty();  // port 444: LogPsConstants is the full path's
+                 !REXCVAR_GET(renut_diag_ps_constants).empty() ||  // port 444: LogPsConstants is the full path's
+                 !REXCVAR_GET(ncaa14_diag_force_ps).empty();       // ncaa14-nx: MakeKey's [forceps] and flags
     c.census = REXCVAR_GET(banjo_renut_diag_fast_census) || UnleashedCensusOn();
     c.verify = REXCVAR_GET(banjo_renut_fast_draw_verify);
     return c;

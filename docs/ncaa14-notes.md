@@ -577,3 +577,30 @@ data), which the PC Renut build compiles.
 - The delay census on the emulator (attract play): the same polling threads as the PC (1 ms asked, about 1.22 ms
   got), the main thread 5 ms, others 10 ms and 50 ms; one thread (F8000174) works 2.6-3.9 ms between its delays
   (24-32 % asleep). No fixed-sleep step loop here either.
+
+## The facemasks (2026-12-09 01:00-)
+
+- nx22 (build 22, the user, a night Exhibition, Tennessee at Alabama): the field helmets crimson at night (finding
+  22's fix holds on Switch), but no facemask cage on anyone (bumper, side clips and chinstrap drawn). The attract
+  loop's facemasks (nx21) are pre-rendered video: they tell nothing.
+- The facemask's draw, found on the PC with `banjo_renut_diag_skip_shaders` on the gr2 route's Impact Player close-up
+  (the user watching each run): fm3, the 8 alpha-to-coverage pixel shaders: the crowd gone, facemasks kept; fm4,
+  ps 61E1981DE57F607B: the heads (face skin); fm5, ps C421BCD41E14350A: not it; fm6, ps 7074A4E273F854B0: not it;
+  fm7, ps 008DE787CF1D391A: the helmet shell in cutscenes (the field players' far models use other shaders); fm8,
+  **ps 122D40AC9A02BA85 (vs C5AB1B2272004AFF): the close-up facemask** (some bench players kept theirs: other models).
+- Its state (fm2's draw log): triangle list, 3114-6234 indices a player, colour 1280x720 R16G16B16A16_FLOAT, depth
+  A69E0370 (guest D24S8), dc 00700716 (depth on, write on, LESS; the rest of the player LEQUAL), blend off, a2c 0.
+  Drawn first in each player's group, before the shell (draws 484, shell 486-487).
+- Depth checks: the bias conversion is the same on both back ends (SetDrawDepthBias; deko3d's dkCmdBufSetDepthBias
+  doubles the constant for the hardware register itself, so it takes Vulkan's units); deko3d's depth mode is 0..1
+  (DkDeviceFlags_DepthZeroToOne). The format differed (PC D32_FLOAT_S8_UINT, deko3d 24-bit unorm through
+  banjo_deko3d_depth24); nx23 (`banjo_deko3d_depth24 = false`, host format 33 as on the PC): the user: helmet colours
+  right, visors drawn, still no facemasks. Not the depth format.
+- With the draw log on, the PC's helmets were white (fm1, as dl_pc). Not the full path: the PC takes it for every
+  draw (FastDrawLocked is deko3d-only); the white helmets come and go from load to load (fm11, nx25 white; nx22-nx24
+  crimson): still open.
+- nx24 (build 23, `ncaa14_diag_force_ps`, the stream dump, ps constants; every draw on the full path): the draw is
+  issued, its raster words, layout, first vertices and constants the PC's; still no facemasks (not the fast path).
+  nx25 (flag d, the depth test ALWAYS): still none. The vertex shader skins by BLENDWEIGHT0, which the declaration
+  lacks; deko3d read the zero stream (slot 16) as a constant zero. fm11 (the PC, missing inputs as zeros): no
+  facemasks. Finding 23; build 24 fixes it; nx26 (the user): facemasks back; helmet shells white, both teams.
