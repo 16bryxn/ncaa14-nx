@@ -58,6 +58,46 @@ extern "C" uint32_t threadGetCurHandle(void);
 // kameo-nx (2026-11-05): the latency test's clock, at the end of this file.
 void BanjoTlbTestTick();
 
+#include "renut_engine/gpu/guest/guest_memory.h"  // ncaa14-nx: GuestPtr (NcaaLoopReport)
+
+// ncaa14-nx (2026-12-09, the slow motion): NCAA's four GameKernel::Loop objects (pointers at 83E48430..3C; the timer
+// module 82AAF808-82AB02A8). Each ticks at its own rate (+52 Hz, +64 period ns) and hands its step a dt by its mode
+// (+44: 0 a fixed period, 1 the elapsed time, 2 elapsed capped at +80); the catch-up is capped at one period (+96),
+// so a loop that cannot tick at its rate loses game time. The line: each loop's ticks a second (from +112) against
+// its rate, and the render loop's dt (+116, the first frame's latched dt times +392; sub_8250F6B0).
+REXCVAR_DEFINE_BOOL(ncaa14_loop_report, true, "NCAA14",
+                    "Log NCAA's four game loops' ticks a second with the 10 s [renut] report (the slow motion: game "
+                    "time follows the loops' ticks). Reads guest memory only")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+void NcaaLoopReport(double since) {
+  static const bool on = REXCVAR_GET(ncaa14_loop_report);
+  if (!on || since <= 0.0)
+    return;
+  static constexpr uint32_t kGlobals[4] = {0x83E48430, 0x83E48434, 0x83E48438, 0x83E4843C};
+  static uint32_t last_ticks[4] = {};
+  auto be32 = [](const uint8_t *p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]); };
+  auto bef = [&](const uint8_t *p) { return std::bit_cast<float>(be32(p)); };
+  std::string line;
+  for (int i = 0; i < 4; ++i) {
+    const uint8_t *g = renut::gpu::GuestPtr<const uint8_t>(kGlobals[i]);
+    const uint32_t obj = g ? be32(g) : 0;
+    const uint8_t *o = obj ? renut::gpu::GuestPtr<const uint8_t>(obj) : nullptr;
+    if (!o) {
+      line += fmt::format("{}{:08X}: none", i ? "; " : "", kGlobals[i]);
+      continue;
+    }
+    const uint32_t ticks = be32(o + 112);
+    const double rate = last_ticks[i] && ticks >= last_ticks[i] ? double(ticks - last_ticks[i]) / since : 0.0;
+    last_ticks[i] = ticks;
+    line += fmt::format("{}mode {} at {:.0f} Hz: {:.1f} ticks/s, dt {:.2f} ms", i ? "; " : "", be32(o + 44),
+                        double(bef(o + 52)), rate, double(bef(o + 116)) * 1000.0);
+  }
+  REXLOG_INFO("[ncaa14] game loops (ncaa14_loop_report; game time follows their ticks): {}", line);
+}
+}  // namespace
+
 #include "cpu/banjo_enhancements.h"
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-08)
 
@@ -1583,6 +1623,7 @@ void StatsGameFrame() {
               evicted,
               bool_draws,
               bool_generic, bool_built, tess_vertices, tess_corners);
+  NcaaLoopReport(since);  // ncaa14-nx (2026-12-09, the slow motion)
   {
     const uint64_t immediate = g_draw_source[0].exchange(0, std::memory_order_relaxed);
     const uint64_t replayed = g_draw_source[1].exchange(0, std::memory_order_relaxed);

@@ -549,3 +549,31 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   the newest capture shows the screen it is meant for (nx27: 45 lines, none missed, no screen skipped). In Ryujinx
   the file is on the SD's host folder (`sdmc:/switch/ncaa14-nx/live_input.txt`); tools are scratch scripts, not
   committed.
+
+## 26. NCAA's game time is counted in ticks of fixed-rate loops: a loop that cannot keep its rate is slow motion
+
+- **Tag:** NCAA-ONLY (the game's own design; the port's part is only how much CPU it gets). **Status:** found
+  (2026-12-09, PC); not fixed. Measured with `ncaa14_loop_report` (build 51, default on: a log line only).
+- **What:**
+  - NCAA runs four `GameKernel::Loop` objects (pointers at 83E48430, 34, 38, 3C; the timer module 82AAF808-82AB02A8,
+    the vtables at 8201CDF4, 8201DF40, 8201CE40, 8201CE8C). Each ticks when its timer says a period has passed
+    (tick 82AB0158, wait 82AB01D8: 1 ms sleeps while 2 ms or more remain) and hands its step a dt by its mode (+44:
+    0 the fixed period, 1 the elapsed time, 2 elapsed capped at +80). The catch-up debt (+96) is capped at one period,
+    so a loop that falls behind does not catch up: the time is lost.
+  - The loops (PC, normal play): 83E48430 mode 0 at 60 Hz (the game's sim, F8000174 in prof4: its step
+    sub_82B656B0 is 71 % of that thread); 83E48434 mode 1 at 65 Hz (the render loop, the thread that calls Swap);
+    83E48438 mode 0 at 30 Hz; 83E4843C mode 1 at 60 Hz. All tick at their rate (59.9-60.2, 59.7, 30, 60 a second).
+  - The render loop's step gets a fixed dt whatever its timer measures: sub_8250F6B0 latches the first frame's dt
+    (+220 of the subobject at +176, flag +224) and writes latched x scale (+216, 1.0) into the timer's +116 every
+    frame (found with a hardware write watch). 15.82-15.92 ms on the PC, depending on the run.
+  - One logical core (loop6, as aff1): the 60 Hz sim 23-41 ticks a second, the 30 Hz loop 20-29, the render loop
+    40-54. The game clock 0.6-0.8x and the play clock 0.65-0.79x: what the console shows.
+  - A render-loop throttle (loop5, 27-45 ticks a second) and a 22 ms render delay (loop2: the render loop 35 a
+    second, the other three at their rates): the clocks keep real time (loop5's captures). So the render loop's rate
+    does not set game time; the fixed-rate loops do.
+  - Setting the 60 Hz and 30 Hz loops to mode 2 from outside (loop7, loop8, scratch setword.py; dt then the real
+    elapsed time, 30-46 ms) on one core did not bring the clocks back (0.6-0.8x): the game counts ticks, not dt.
+- **So:** the slow motion is the sim and the 30 Hz loop not ticking at 60 and 30 a second: CPU time on the guest
+  threads (their steps' cost, and how they share the Switch's cores). A timing patch (more catch-up ticks, or dt)
+  does not help a loop whose step alone costs more than its period; the fixes are the steps' cost (hot functions,
+  PGO) and thread placement, measured by this line on the console and the emulator.

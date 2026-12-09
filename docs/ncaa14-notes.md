@@ -756,3 +756,16 @@ data), which the PC Renut build compiles.
   is held in Swap's frames-ahead wait (renderer-bound), not when its own threads are slow.** The frame limiter's
   sleep in the same Swap hook (cap20) is counted (0.67x = 1/30 a frame at 20 fps), so it is not "time inside Swap
   is not counted"; something the game sees differs while the previous frame is unfinished. Not found yet.
+- 2026-12-09 late morning: the game's four GameKernel::Loop objects found (finding 26). Scratch tools: loops.py
+  (reads them from the PC process: guest base 1<<36 there), loopfast.py, watch.py (a hardware write watch through
+  the debug API), setword.py, scale.py. Runs loop1-loop8 (build 50) and lp1 (build 51, `ncaa14_loop_report`).
+  - loop1 (normal): the four loops at 59.9 / 59.7 / 30.1 / 60.0 ticks a second.
+  - loop2/loop3/loop4 (`--rr6_diag_render_delay_ms=22`): the render loop 35 a second, its integer dt 28-30 ms but
+    its float dt 15.86 ms every tick; the others at their rates. loop4's watch: sub_82AAFCD0 writes the real dt,
+    then sub_8250F6B0 the latched one, 194 times in 6 s.
+  - loop5 (the render loop throttled 12 of 20 ms, 27-45 ticks a second): the scale stays 1.0, the latch 15.917 ms;
+    the clocks real time (the play clock 16 to 04 over 12 s, the game clock 4:37 to 4:25 over 13 s).
+  - loop6 (one core): the 60 Hz loop 23-41, the 30 Hz 20-29, the render loop 40-54 ticks a second.
+  - loop7 (one core, the 60 Hz loop in mode 2) and loop8 (both fixed loops in mode 2): still 0.6-0.8x.
+  - thr14's 0.59x was measured over the kickoff tutorial's "Snap the Ball" prompts: not a clean measurement, and the
+    loops in loop2 (the same delay) kept their rates. The "frames-ahead wait" lead above is withdrawn.
