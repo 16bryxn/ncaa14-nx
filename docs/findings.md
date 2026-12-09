@@ -397,3 +397,19 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - Renut's D3D12 back end is this port's RenderDoc path only (finding 5). What it gets wrong on NCAA is not looked
     into.
 - **Fix:** run_pc.ps1 takes `-Backend` (default vulkan) and passes `--renut_gpu_backend`.
+
+## 20. Run 1's profiling keys freeze the patched Ryubing
+
+- **Tag:** TOOLING. **Status:** found; not fixed (an emulator limit, not a console one).
+- **What:**
+  - With `banjo_cpu_profiler = true`, `banjo_stall_watch_seconds = 5`, `renut_gpu_profile = 10.0` and
+    `banjo_show_fps = true` (run 1's and run 2's console toml), the game stops drawing in Ryujinx. The process stays
+    alive and its capture thread keeps ticking.
+    - nx10 (with run 2's thread keys): no first frame in 200 s.
+    - nx11 (without them): one frame at about 20 s, then 0 fps.
+    - nx13 (nx12 plus these four keys, PRMT off): no frame. rex_profile.log stops after its first reports.
+  - nx12 (the same NRO, 6b72176d, with nx9's toml and run 2's thread keys, no profiling keys): 60 fps, the attract
+    mode plays.
+  - On the console the same keys ran a whole session (run 1). Which of the four does it is not separated; the CPU
+    profiler, which samples every registered thread every 2 ms, is the likely one.
+- **Rule:** emulator runs leave these keys out. Console packages may keep them.

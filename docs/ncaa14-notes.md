@@ -458,3 +458,11 @@ data), which the PC Renut build compiles.
   Run 1 started through title takeover (as 010086901543E000): three cores, no NPDM.
 - What run 2 measures: the "NCAA swap" row's CPU % (run 1: 50-64 %, working 75-88 % of its samples), the process
   core mask in the "[banjo] system core" line (0xF), the scoreboard clock in the 2 s captures against real time.
+- Emulator checks of the run 2 NRO (6b72176d), all 200-240 s:
+  - nx10: run 2's toml. No first frame.
+  - nx11: run 2's toml without the thread keys. Froze after one frame.
+  - nx12: nx9's toml (PRMT off) plus the thread keys. 60 fps. `[ncaa14] the swapping thread 0034804F named "NCAA
+    swap" (change 1): core mask 0x1, priority 0x2e`, at 7 s, no later change.
+  - nx13: nx12 plus the profiling keys. Froze.
+  - Conclusion: the profiling keys freeze the emulator (findings 20). The build and the thread change are fine. The
+    package is unchanged: its toml keeps the profiling keys, which ran on the console in run 1.
