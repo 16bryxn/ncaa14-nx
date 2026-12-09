@@ -466,3 +466,11 @@ data), which the PC Renut build compiles.
   - nx13: nx12 plus the profiling keys. Froze.
   - Conclusion: the profiling keys freeze the emulator (findings 20). The build and the thread change are fine. The
     package is unchanged: its toml keeps the profiling keys, which ran on the console in run 1.
+- nx14 (the user played by hand; run 2's NRO, nx12's toml; 7 min, 16 captures): a night Exhibition, Florida at
+  Alabama, through the kickoff.
+  - **The helmets are still wrong.** Florida's are salmon (blue on the PC) and Alabama's pale grey-pink (crimson on the
+    PC), as in nx9. The facemasks are too small to judge in the captures.
+  - Finding 18's fix did run: 864 colour hand-overs refused for the rect readback, 807 MB in 3183 rects read back. So
+    the hand-over was not the cause of the helmet colour, or not the only one; an emulator gap is not ruled out.
+  - Console run 1 had pale helmets only at night (right by day), so the night lighting path is the lead (a texture or
+    shader input the night uses and the day does not), not the uniform composites.

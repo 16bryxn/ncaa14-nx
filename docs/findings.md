@@ -369,8 +369,10 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 18. The deko3d colour hand-over left out the rect readback: no facemasks, pale night helmets
 
-- **Tag:** NCAA-ONLY (the interaction of this port's readback with the base's deko3d hand-over). **Status:** fixed,
-  not checked yet: the hand-over exists only on deko3d (the console run 2 decides).
+- **Tag:** NCAA-ONLY (the interaction of this port's readback with the base's deko3d hand-over). **Status:** fix in,
+  but the helmet colour is NOT fixed by it in the emulator (nx14: the fix ran, 864 hand-overs refused, and the night
+  helmets stay salmon/pale as in nx9). The facemasks are not judged yet. Console run 2 decides whether the emulator
+  differs.
 - **What:**
   - Console run 1 and the emulator (nx9): no facemasks on either team, day and night; the helmets pale at night. The
     PC draws crimson helmets and grey facemasks.
