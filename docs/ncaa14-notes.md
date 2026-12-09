@@ -497,3 +497,23 @@ data), which the PC Renut build compiles.
   crimson, grey facemasks. The emulator's nx14 (the same teams): Florida salmon, Alabama pale grey-pink: both teams
   lightened toward white, at night only. The user saw wrong field helmets in the first cap30 window (no capture of it;
   cap30b, the same settings, was right).
+- nx15 (`ncaa14_readback_streak_frames = 0`, a key new in build 20, default 60 as before): 0 readbacks left out for
+  the streak, 2.3 GB read back. The user: the helmets still faded, still no facemasks. The streak rule is not it.
+- The PC and deko3d make the same host formats from the same guest formats (DXT1, DXT2_3, DXT4_5, DXN as BC5, 8,
+  8_8_8_8); plume deko3d maps BC5 and the view swizzles. Only three Switch-toml keys differ from the code defaults the
+  PC runs (banjo_deko3d_skin_once, banjo_deko3d_eager_kicks, banjo_renut_host_mips), and none of them can act here
+  (Banjo's fur list, latency, above 1x only). So it is one of deko3d's own paths.
+- nx16: the likeliest deko3d keys off at once (alpha_spec, early_z, zcull, vs_outputs, early_hoist, txq_constants,
+  draw_resolves, color_handover), the bisect's start.
+- nx16 (those eight off): the user: no change. Cleared.
+- nx17: nx16 plus texture_skip, vtx_dedupe, push_constants, tess_spec, depth_compression, depth_handover,
+  depth_read_layout, discard_clears, resolve_keeps_target, scanout_handover, skin_once, msaa_positions off and
+  banjo_gpu_blend_skip off. Left for later: the uam keys (only prmt, gvn, uniform_branches and wide_rows are in the
+  DKSH cache's flavour; const_selects, select_arms, early_discards and dual_issue_pass are not, so a cached shader
+  keeps them whatever the toml says), and the ones that are exact by design (strip_restart, vs_kill_and, native_16bit).
+- nx17: the user: no change (still no facemasks, the helmets still faded). Every deko3d key that can be switched
+  without a fresh DKSH cache is cleared, as is the streak rule. What is left runs on deko3d whatever the toml says:
+  the shaders' GLSL path (the package and uam) and plume's deko3d code.
+- Next: the draw log (`banjo_renut_diag_draw_log_s` / `_until_s` / `_every`: every draw of one frame in N, both
+  back ends) in night play on the PC (dl_pc) and in the emulator, diffed by vertex/pixel shader; then
+  `renut_diag_ps_constants` ([psconst], [pstex]) on the shaders that differ.

@@ -20325,7 +20325,16 @@ uint64_t g_rect_frames_with_readback = 0;
 struct RectStreak {
   uint64_t last_frame = ~0ull, frames = 0;  // consecutive frames it was resolved in
 };
-constexpr uint64_t kRectReadbackStreak = 60;
+// ncaa14-nx (2026-12-08, the night helmets): the streak's length as a key. Helmets wrong ran with many more readbacks
+// left out for it: rv4 (PC, 60 fps, right) 1514, cap30 (PC, 30 fps, wrong) 15799, cap30b (30 fps, right) 13199, nx14
+// (the emulator, wrong) 10807, console run 2 (wrong) 88029. A composite the game remakes every other frame at 60 fps
+// is remade every frame at 30, its streak forms and the CPU builds from stale memory. 0: no streak rule (every such
+// resolve read back).
+REXCVAR_DEFINE_INT32(ncaa14_readback_streak_frames, 60, "Banjo/Renut",
+                     "ncaa14-nx: a 2D 8_8_8_8 resolve destination resolved in each of this many frames in a row is no "
+                     "longer read back (the crowd's targets of every frame). 0: always read back (the streak rule off)")
+    .range(0, 100000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 std::unordered_map<u64, RectStreak> g_rect_streaks;  // base page and level
 uint64_t g_readback_frames = 0;                         // frames whose GPU work is done (CompleteResolveReadbacksLocked)
 bool RectReadbackDestination(const HostTexture *d) {
@@ -20341,7 +20350,7 @@ bool ScreenDerivedSize(u32 w, u32 h) {
       return true;
   return false;
 }
-// Resolved in each of the last kRectReadbackStreak frames: a target of every frame, the GPU's (NCAA's crowd
+// Resolved in each of the last ncaa14_readback_streak_frames frames: a target of every frame, the GPU's (NCAA's crowd
 // textures, about 1 MB a frame); its readbacks stop. The game's start makes all its composites in about 35 frames.
 // Counted once a frame (a second call in the same frame changes nothing): from the readback's queue and from the
 // colour hand-over's question below, so a destination the hand-over takes keeps its streak.
@@ -20353,7 +20362,8 @@ bool RectStreakHeldLocked(const HostTexture *dest, u32 level) {
   else if (st.last_frame != g_readback_frames)
     st.frames = 0;
   st.last_frame = g_readback_frames;
-  return st.frames >= kRectReadbackStreak;
+  static const uint64_t streak = uint64_t(REXCVAR_GET(ncaa14_readback_streak_frames));
+  return streak != 0 && st.frames >= streak;
 }
 // ncaa14-nx (2026-12-08, console run 1: no facemasks, pale night helmets; the emulator the same, the PC right): would a
 // resolve into dest's level 0 be read back? The deko3d colour hand-over (banjo_deko3d_color_handover, deko3d only:
