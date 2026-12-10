@@ -850,4 +850,14 @@ data), which the PC Renut build compiles.
   nx36 hung at boot (0 draws), nx37 the same toml booted normally.
 - Live-press helpers (scratch): nextcap.sh waits for the next capture on the SD; the live file is copied into each
   run's folder and emptied after it (the reader replays a non-empty file from its first line).
+- Build 33 (copies hooked): nx39 (bulk off) took START, nx40 (the pad path off) did not. The bisect of the bulk copies
+  ran nx41-nx62 (scratch bisect_start.py, out/bisect_start.log). It ended inconclusive: nx61 and nx62 each ran no copy
+  and gave opposite results, so the issue is intermittent. Stopped there (the user's call). The 9 last suspects are
+  off in the shipping list, and the user tests title START on the console in run6 (at once and after the attract
+  video).
+- Emulator runs: START from the end of the boot's LOADING screen (about 75 s) skips the intro videos and the title,
+  and the main menu shows near 100 s (the user's tip; scratch emu_drive.py). This doesn't work for the title-START
+  bug itself, which shows only on a title after a few minutes (nx56, nx57).
+- Main menu layout (nx51): PLAY NOW (selected at start), ULTIMATE TEAM; DYNASTY, 2013 SEASON, XBOX LIVE, MY NCAA
+  LEGACY; ROAD TO GLORY, TEAM MANAGEMENT, SETTINGS, EA SPORTS EXTRAS.
 

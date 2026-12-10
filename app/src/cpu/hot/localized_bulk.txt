@@ -413,15 +413,15 @@
 83564AD8 335 console samples, 270 instructions, 7 direct callees
 831A5AB0 335 console samples, 94 instructions, 6 direct callees
 82E085E0 334 console samples, 312 instructions, 11 direct callees
-82DF1B88 333 console samples, 68 instructions, 5 direct callees
-82E07570 333 console samples, 162 instructions, 6 direct callees
-82460A38 332 console samples, 494 instructions, 13 direct callees
-82C34C20 332 console samples, 144 instructions, 4 direct callees
-82A24450 331 console samples, 72 instructions, 4 direct callees
-82468D00 331 console samples, 82 instructions, 3 direct callees
-82BE0A68 330 console samples, 54 instructions, 4 direct callees
-83B80318 330 console samples, 182 instructions, 7 direct callees
-83B9ED30 329 console samples, 244 instructions, 8 direct callees
+82DF1B88 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 333 console samples, 68 instructions, 5 direct callees
+82E07570 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 333 console samples, 162 instructions, 6 direct callees
+82460A38 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 332 console samples, 494 instructions, 13 direct callees
+82C34C20 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 332 console samples, 144 instructions, 4 direct callees
+82A24450 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 331 console samples, 72 instructions, 4 direct callees
+82468D00 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 331 console samples, 82 instructions, 3 direct callees
+82BE0A68 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 330 console samples, 54 instructions, 4 direct callees
+83B80318 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 330 console samples, 182 instructions, 7 direct callees
+83B9ED30 off findings-28 suspect (the title-START bisect, nx62; a precaution, docs/findings.md 28); 329 console samples, 244 instructions, 8 direct callees
 83B986C0 329 console samples, 268 instructions, 6 direct callees
 82DC6708 329 console samples, 26 instructions, 0 direct callees
 83C33840 329 console samples, 36 instructions, 1 direct callees

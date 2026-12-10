@@ -746,10 +746,12 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   (finding 2's exhausted heap). Find the cause, look for the same mistake elsewhere, fix the tool, and re-verify before
   the next console package.
 
-## 28. Builds 31-32 in the emulator: the title screen ignores START (open)
+## 28. Builds 31-33 in the emulator: the title screen ignores START after the attract video (open, possibly intermittent)
 
-- **Tag:** open (the machine copies in place are the lead suspect). **Status:** under investigation; console package
-  run6 held until it is understood.
+- **Tag:** open, possibly intermittent. **Status:** the bisect stopped at nx62 (the user's decision, 2026-12-10). The
+  user tests title START on the console in run6, both right away and after the attract video has played. If it fails
+  there, it is investigated again with the console as the test. As a precaution, run6 ships with the bisect's final
+  9 suspects off (see the end of this entry).
 - **What:** on the "PRESS START" screen the game reads START (input_script logs each press as seen by its GetState
   reads) and does not leave the screen; after about 30 s it goes back to the attract videos. A and the D-pad act on
   the attract video and in the menus (nx33).
@@ -787,6 +789,25 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   second natural title near 290 s, or after skipping back with A). So the copies break START only after something
   builds up over time (the attract loop, a counter, a timer), not from boot. Steps nx51-nx55 used the early START
   and are void. The bisect went back to the 9 copies with the original timing (nx58 on).
+- **It ended inconclusive, pointing to an intermittent issue.** From nx45 (bad, 138 copies on, 76 of them running),
+  nx46-nx61 all reached the menu (69 down to 1 copy on). nx62 (only sub_83B9ED30 on) ignored START, but its log
+  shows that copy never ran ("1927 of 4435 reached, 0 on"). nx61 (only sub_83B80318 on) also ran no copy and
+  reached the menu at 318 s. Two runs with no machine copy running gave opposite results. So the issue does not
+  show every time, and the later steps cannot single out a copy. What stays true:
+  - Every run with all copies on and the late START failed: nx32, nx34, nx35, nx37 in place; nx41 hooked.
+  - nx33 (in place) took START once.
+  - nx39 (copies off by banjo_cpu_native_bulk = false) took it.
+  - Build 29 (no copies, nx38) took it.
+  - Early START (from the end of the loading screen, or on the title after the first attract video) always worked,
+    even with every copy on (nx56, nx57).
+  - The trigger is the title after a few minutes: about 230-390 s.
+- **Not done (the user's decision):** narrowing the 138 again, and repeat runs to measure the failure rate. Open
+  questions:
+  - whether a build with no copies at all ever fails late;
+  - whether the hooked dispatch itself (the bulk keys on but the copy off) changes the timing.
+- **Precaution in the shipping list:** the 9 copies the bisect ended on are off in localized_bulk.txt ("off
+  findings-28 suspect"): 82DF1B88, 82E07570, 82460A38, 82C34C20, 82A24450, 82468D00, 82BE0A68, 83B80318,
+  83B9ED30. Their console samples total 2,981 of 783,802 guest-code samples (0.4 %).
 - Ryujinx gives the NRO no log folder, so the stall watchdog's on-demand dump (stall_dump) is off there; the CPU
   sampler records no stacks in the emulator.
 
