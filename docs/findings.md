@@ -627,7 +627,9 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - Launch 1 (`frame_cap = "30"`, night): 28-30 fps in play, the 30 Hz loop 16.7-27.7 ticks a second (mean about
     21: 0.70x; run 3 at 1785: 0.58x). The user: slow motion reduced a lot but still there, about 75 %; menus less
     responsive at 30 than at 60.
-  - With the cap the simulation's thread ("NCAA sim", now named) is CPU-bound in its own code: 88 % of its samples
+  - (Corrected in finding 31: the sampler's "running" means it ran at some point in a 2 ms sample; its real CPU in
+    run 6 was about 55 % of a core, so it is held off its core, not CPU-bound.)
+    With the cap the simulation's thread ("NCAA sim", now named) is CPU-bound in its own code: 88 % of its samples
     running, 86 % of those outside system calls; its job spin-waits (sub_82488530 -> sub_82A21FC0) about 6 % of its
     time; asleep ahead of its tick 0.9 s in 30 s. 80 % of its samples are game code, 4.7 % the register save /
     restore helpers, and flat: the top 200 functions 51 %, the top 500 73 % (the main loop's: 78 % and 93 %).
@@ -930,3 +932,42 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   and kept going, while I started a second one, so two PC builds ran in app/out/pc at once (each -j2). A third run
   alone afterwards found nothing to do (ninja: no work to do), so the build folder is consistent. The scratch wrapper
   now puts the VS Installer folder on PATH.
+
+## 31. Console run 6: the simulation gets about 55 % of a core; the copies ran 8 % faster than the originals
+
+- **Tag:** NCAA-ONLY (thread scheduling of the game's own job system) and TOOLING (the sampler's "running"). **Status:**
+  measured (2026-12-10, out/console_runs/run6, Switch build 35, handheld, the forwarder, four cores); the next package
+  (thread placement, the blocking job wait, PGO training) in progress.
+- **The user's report:** title START worked at once and after the attract video and 3-4 minutes (so finding 28 is
+  the emulator's); menus fine; no crash; slow motion back in play, at 1785 MHz and with the overclock (the log reads
+  1963.5 MHz for the boot the user set to "1935"); no shine on night helmets; some audio buffering in the attract
+  videos (parked by the user).
+- **The 30 Hz loop in play (the cap at 30 fps, `ncaa14_play_frame_cap = 30`):** boot 1 (1785 MHz, 41 windows of 10 s)
+  21.6 ticks a second, **0.72x** (15.4-29.7); boot 2 (1963.5 MHz, 18 windows) 25.0, **0.83x** (20.0-30.0). Run 4
+  launch 1 (the same cap, no copies, 1785) had 21.9 in the same reckoning: the copies made no visible difference.
+- **The copies on the console (per 30 Hz tick, the "NCAA sim" thread's samples; run 4 launch 1 blocks 4-8 against run
+  6 boot 1 blocks 5-16, scratch cmp_r4_r6.py):** the functions the 946 copies replace 7.31 ms a tick in run 4 and 6.72
+  in run 6 (**0.92: 8 % faster**; in place, a copy's samples carry the bare `sub_` name or its `banjo::hot` clone,
+  and callees inlined into a copy show as 0); everything else 24.24 against 24.52; all 38.49 against 37.54 (0.98).
+  In run 4's profile the 946 cover 19.0 % of the simulation thread's samples (23.2 % of its game code); the full list
+  of 4,435 would cover 74.2 % (90.5 %). At 8 % faster, even all of them would buy about 6 %.
+- **The correction to finding 26 (run 4: "CPU-bound in its own code, 88 % of its samples running"):** the sampler
+  (app/src/profiler/cpu_profiler_switch.cpp) counts a thread as running in a 2 ms sample when its CPU time moved at
+  all since the last one, not when it ran the whole interval. The thread's real CPU time (rex_profile's per-thread
+  "CPU %", svcGetInfo's thread tick count): **"NCAA sim" 54.2 % of a core in boot 1's capped play, 56.5 % in boot
+  2's.** So a tick costs 25.1 ms of CPU at 1785 MHz and 22.6 at 1963.5 (the clock ratio, 0.91), under the 33.3 ms
+  period, yet each tick takes 46 ms (1785) of wall time. The simulation is held off its core about 20 ms a tick, not
+  short of speed: given a core to itself it would tick about 39 times a second.
+- **Where it waits (its system-call samples, boot 1):** the game loop timer's sleep (KeDelayExecutionThread <-
+  sub_83080C80 <- sub_82AB01D8 <- sub_82AAFB80 <- sub_824F7358) 22 %; the job spin-wait's yields (MaybeYield <-
+  sub_82A21FC0 <- sub_82488530, from sub_8355EFC0, sub_830D46D8, sub_83BBD188, sub_830F2B38) about 52 %; an event wait
+  (NtWaitForSingleObjectEx <- sub_824B9FB0 <- sub_82B6E310 <- sub_82A235E0) 10.5 %. Every guest thread runs at 0x3B,
+  and Horizon time-slices a core's threads of one priority in 10 ms slices: each yield can hand the core to a worker
+  for a slice. The sampler skips a thread's idle samples (only the frame thread's are kept), so where the 20 ms go is
+  not yet measured; the next package's job-wait line says how much of it the job wait is.
+- **The process:** about 300 % of 400 % CPU in play; core 3 (the system's) 0.6 % idle; "NCAA swap" 55-77 % on core 0
+  alone, "renut render" 35-69 % on core 1; 44,500 yields a second process-wide.
+- **The plan (the user, 2026-12-10):** run 4 launch 2's placement made safe: "NCAA sim" on cores 2-3 (0xC) at the job
+  threads' priority (no inversion); the blocking job wait (`ncaa14_job_wait_block`, app/src/ncaa14_keys.cpp: hooks on
+  sub_82488530 and sub_82A23798, the wait only when it is the plain one, svcWaitForAddress on the counter's high word
+  with a 1 ms safety timeout, a 10 s report line); PGO training.

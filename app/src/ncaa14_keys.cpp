@@ -25,14 +25,28 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include <chrono>
+#include <cstring>
+#include <string>
+
+#include <rex/chrono/clock.h>
+#include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/platform.h>
+#if REX_PLATFORM_SWITCH
+#include <switch.h>  // svcWaitForAddress / svcSignalToAddress (the job wait), armGetSystemTick
+#endif
 
 REX_EXTERN(__imp__sub_82836FD0);  // load-flow step that requests in-game services
 REX_EXTERN(__imp__sub_82837750);  // the step that drains that request
 REX_EXTERN(__imp__sub_824F9EA8);  // loading-state transition into pregame
+REX_EXTERN(__imp__sub_82488530);  // the job system's wait on a job counter (spins on sub_82A21FC0)
+REX_EXTERN(__imp__sub_82A23798);  // a job's completion: +1 on the counter's high word
+REX_EXTERN(__imp__sub_82AB01D8);  // the game loop timer's wait before a tick (sleeps or yields)
+REX_EXTERN(__imp__sub_82AAFC10);  // the loop timer's time to the next tick (ns, from the time base)
+REX_EXTERN(__imp__sub_824F0B48);  // the 30 Hz loop's ready check (the gate at 83E488EC)
 
 namespace ncaa14 {
 
@@ -99,6 +113,151 @@ static void PlaceSimThread() {
 }  // namespace ncaa14
 #endif
 
+// ncaa14-nx (2026-12-10, console run 6; docs/findings.md 26 and 31): the job wait blocks instead of spinning. The
+// simulation waits for its jobs in sub_82488530(waiter, pred, arg, timeout): while the high word of the 64-bit counter
+// at [waiter+4] still equals the generation at [waiter+8] it calls sub_82A21FC0, which, with no predicate and no
+// timeout, only yields (the Xenon's low-priority hint: MaybeYield, sched_yield) and, past a time limit, calls the
+// function at 83E9058C if there is one (whose 0 ends the wait). A job's completion (sub_82A23798) adds 1 to that high
+// word (a reserved 64-bit store) and passes the old low word to sub_82A23300. Each yield of the simulation gives its
+// core to a peer at its priority for up to a 10 ms slice. With ncaa14_job_wait_block the hook below sleeps on the
+// counter's high word (svcWaitForAddress, wait-if-equal) until it moves, and only then runs the original, which finds
+// the job done and returns as before; the completion's hook wakes the sleepers after the original's store. The wait
+// blocks only when it is the plain one: no predicate, no timeout, no long-wait function, and the job system not in
+// its run-jobs-while-waiting mode (byte 4000 of [[waiter+4]+16]); any other wait runs the original unchanged. A
+// writer the completion hook does not see is caught by the sleep's timeout (ncaa14_job_wait_timeout_us). Timing
+// only: the guest's memory and results are the original's. Switch only (elsewhere the hooks call the originals).
+REXCVAR_DEFINE_BOOL(ncaa14_job_wait_block, false, "NCAA14",
+                    "Switch: NCAA's job wait (sub_82488530) sleeps on the job counter until a job completes, instead of "
+                    "yielding in a loop (timing only). false: the original spin")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(ncaa14_job_wait_timeout_us, 1000, "NCAA14",
+                     "Switch, ncaa14_job_wait_block: the longest one sleep on the job counter lasts before it looks "
+                     "again (a safety net for a completion the hook does not see), in microseconds")
+    .range(50, 20000)
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
+#if REX_PLATFORM_SWITCH
+namespace ncaa14 {
+std::atomic<uint32_t> g_job_sleepers{0};
+struct JobWaitStats {
+  std::atomic<uint64_t> blocked{0}, sleeps{0}, woken{0}, timed_out{0}, errors{0}, asleep_us{0};
+  std::atomic<uint64_t> skip_args{0}, skip_callback{0}, skip_jobs{0}, wakes_sent{0};
+};
+JobWaitStats g_job_wait;
+std::atomic<int64_t> g_job_wait_last_report_ms{0};
+uint32_t g_job_wait_first_error = 0;
+
+static int64_t SteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+static void JobWaitReport() {
+  const int64_t now = SteadyMs();
+  int64_t last = g_job_wait_last_report_ms.load(std::memory_order_relaxed);
+  if (last == 0) {
+    g_job_wait_last_report_ms.compare_exchange_strong(last, now);
+    return;
+  }
+  if (now - last < 10000 || !g_job_wait_last_report_ms.compare_exchange_strong(last, now))
+    return;
+  auto take = [](std::atomic<uint64_t>& v) { return v.exchange(0, std::memory_order_relaxed); };
+  const uint64_t blocked = take(g_job_wait.blocked), sleeps = take(g_job_wait.sleeps),
+                 woken = take(g_job_wait.woken), timed_out = take(g_job_wait.timed_out),
+                 errors = take(g_job_wait.errors), asleep = take(g_job_wait.asleep_us),
+                 skip_args = take(g_job_wait.skip_args), skip_callback = take(g_job_wait.skip_callback),
+                 skip_jobs = take(g_job_wait.skip_jobs), wakes = take(g_job_wait.wakes_sent);
+  const double s = double(now - last) / 1000.0;
+  REXLOG_INFO("[ncaa14] job waits (ncaa14_job_wait_block), {:.1f} s: {} blocked ({:.1f} ms asleep a second; {} sleeps: "
+              "{} woken, {} timed out, {} refused{}), not blocked: {} with a predicate or timeout, {} with the "
+              "long-wait function set, {} in the run-jobs mode; {} wakes sent",
+              s, blocked, double(asleep) / 1000.0 / s, sleeps, woken, timed_out, errors,
+              g_job_wait_first_error ? fmt::format(" (the first: result {:#x})", g_job_wait_first_error) : "",
+              skip_args, skip_callback, skip_jobs, wakes);
+}
+
+// Before the original: sleeps until the job counter's high word moves, or returns at once when the wait is not the
+// plain one (the original then runs as before).
+static void JobWaitBlock(uint8_t* base, uint32_t waiter, uint32_t pred, uint32_t timeout) {
+  static const bool on = REXCVAR_GET(ncaa14_job_wait_block);
+  if (!on) return;
+  JobWaitReport();
+  const uint32_t counter = GuestU32(base, waiter + 4);
+  if (counter == 0) return;
+  if (pred != 0 || int32_t(timeout) >= 0) {
+    g_job_wait.skip_args.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (GuestU32(base, 0x83E9058C) != 0) {
+    g_job_wait.skip_callback.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  const uint32_t system = GuestU32(base, counter + 16);
+  if (system == 0 || base[system + 4000] != 0) {
+    g_job_wait.skip_jobs.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  const uint32_t generation = GuestU32(base, waiter + 8);
+  volatile uint32_t* word = reinterpret_cast<volatile uint32_t*>(base + counter);  // the high word, big-endian
+  uint32_t raw = *word;
+  if (__builtin_bswap32(raw) != generation) return;  // already done
+  static const int64_t timeout_ns = int64_t(REXCVAR_GET(ncaa14_job_wait_timeout_us)) * 1000;
+  g_job_wait.blocked.fetch_add(1, std::memory_order_relaxed);
+  const uint64_t start = armGetSystemTick();
+  for (int pass = 0; pass < 100000; ++pass) {
+    g_job_sleepers.fetch_add(1, std::memory_order_seq_cst);
+    raw = *word;
+    if (__builtin_bswap32(raw) != generation) {
+      g_job_sleepers.fetch_sub(1, std::memory_order_relaxed);
+      break;
+    }
+    const Result rc = svcWaitForAddress((void*)word, ArbitrationType_WaitIfEqual, (s64)(s32)raw, timeout_ns);
+    g_job_sleepers.fetch_sub(1, std::memory_order_relaxed);
+    g_job_wait.sleeps.fetch_add(1, std::memory_order_relaxed);
+    if (R_SUCCEEDED(rc)) {
+      g_job_wait.woken.fetch_add(1, std::memory_order_relaxed);
+    } else if (R_VALUE(rc) == KERNELRESULT(TimedOut)) {
+      g_job_wait.timed_out.fetch_add(1, std::memory_order_relaxed);
+    } else if (R_VALUE(rc) == KERNELRESULT(InvalidState)) {
+      // The value had changed before the kernel looked (wait-if-equal's "not equal"): the job is done.
+      g_job_wait.woken.fetch_add(1, std::memory_order_relaxed);
+    } else {
+      // The kernel cannot wait on this word (its page not readable to it, say): leave the wait to the original.
+      if (g_job_wait.errors.fetch_add(1, std::memory_order_relaxed) == 0 && g_job_wait_first_error == 0)
+        g_job_wait_first_error = rc;
+      break;
+    }
+  }
+  g_job_wait.asleep_us.fetch_add(armTicksToNs(armGetSystemTick() - start) / 1000, std::memory_order_relaxed);
+}
+
+// After the completion's store: wakes whoever sleeps on that counter (only when someone sleeps anywhere).
+static void JobWaitWake(uint8_t* base, uint32_t counter) {
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  if (g_job_sleepers.load(std::memory_order_seq_cst) == 0) return;
+  svcSignalToAddress((void*)(base + counter), SignalType_Signal, 0, -1);
+  g_job_wait.wakes_sent.fetch_add(1, std::memory_order_relaxed);
+}
+}  // namespace ncaa14
+#endif
+
+REX_HOOK_RAW(sub_82488530) {
+#if REX_PLATFORM_SWITCH
+  ncaa14::JobWaitBlock(base, ctx.r3.u32, ctx.r4.u32, ctx.r6.u32);
+#endif
+  __imp__sub_82488530(ctx, base);
+}
+
+REX_HOOK_RAW(sub_82A23798) {
+#if REX_PLATFORM_SWITCH
+  const uint32_t counter = ctx.r3.u32;
+#endif
+  __imp__sub_82A23798(ctx, base);
+#if REX_PLATFORM_SWITCH
+  ncaa14::JobWaitWake(base, counter);
+#endif
+}
+
 REX_HOOK_RAW(sub_82836FD0) {
   __imp__sub_82836FD0(ctx, base);
   if (ncaa14::OrderingDisabled()) return;
@@ -107,7 +266,12 @@ REX_HOOK_RAW(sub_82836FD0) {
   }
 }
 
+namespace ncaa14 {
+thread_local bool t_runs_sim_step = false;  // this thread has run the 30 Hz loop's step (the loop-timer census)
+}
+
 REX_HOOK_RAW(sub_824F9EA8) {
+  ncaa14::t_runs_sim_step = true;
 #if REX_PLATFORM_SWITCH
   ncaa14::PlaceSimThread();
 #endif
@@ -156,4 +320,212 @@ REX_HOOK_RAW(sub_824F9EA8) {
     }
   }
   __imp__sub_824F9EA8(ctx, base);
+}
+
+// ncaa14-nx (2026-12-10, console run 7; docs/findings.md 31): the loop-timer census. Run 6's simulation spent about 20
+// ms a tick off its core, and the loop timer's sleep was the largest of its waits. NCAA's loop timer waits in
+// sub_82AB01D8(timer) before each tick: it asks sub_82AAFC10 for the time to the next tick (ns: the period +64 less
+// the debt +96 and the time since the last tick +88, from the time base, mftb, scaled by the double at 0x820E4D38);
+// 2 ms or more to go: Sleep(1); under 2 ms: Sleep(the word at 0x820E4D30); due: the timer's ready
+// check (vtable +32; the 30 Hz loop's is sub_824F0B48, the gate at 83E488EC), and if it refuses, Sleep(that word)
+// again. Sleep(n) is KeDelayExecutionThread for n ms, Sleep(0) NtYieldExecution. The timer is the loop object itself
+// (the loop report's +64 period, +88, +96). For each call this records what the timer said (sub_82AAFC10's answer,
+// the ready check's), the delays and yields inside (the SDK's per-thread totals: the interval asked against the host
+// time it took), the call's host time, and the guest time base across it; every 10 s one line per kind of call for
+// the simulation's thread (the thread that runs the 30 Hz step) and one for the others, and a line on the time base
+// itself: the port's guest tick frequency, the game's own ticks-to-ns factor, and guest time against host time over
+// the 10 s. Timing only: the guest sees the same calls and results.
+REXCVAR_DEFINE_BOOL(ncaa14_timer_census, false, "NCAA14",
+                    "Census of NCAA's loop-timer waits (sub_82AB01D8): what the timer said, the sleeps asked against "
+                    "the time they took on this machine, the guest time base against real time; a log line every 10 "
+                    "s. Timing only")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
+extern "C" void RexDelayCensusRead(uint64_t* delays, int64_t* last_asked_100ns, int64_t* asked_100ns_sum,
+                                   uint64_t* delay_ns_sum, uint64_t* yields, uint64_t* yield_ns_sum);
+
+namespace ncaa14 {
+thread_local int64_t t_timer_remaining = 0;
+thread_local uint32_t t_timer_remaining_seq = 0;
+thread_local int t_ready_result = -1;
+thread_local uint32_t t_ready_seq = 0;
+
+enum TimerClass { kAhead, kClose, kDueRefused, kDueReady, kNoReading, kTimerClasses };
+constexpr const char* kTimerClassNames[kTimerClasses] = {
+    "2 ms or more to go (Sleep 1)", "under 2 ms to go (Sleep of 820E4D30)", "due, the ready check refused",
+    "due and ready", "no time reading"};
+constexpr int kBuckets = 10;
+constexpr uint64_t kBucketUs[kBuckets - 1] = {100, 500, 1000, 1500, 2000, 3000, 5000, 10000, 20000};
+struct TimerClassStats {
+  std::atomic<uint64_t> calls{0}, delays{0}, asked_us{0}, delay_us{0}, yields{0}, yield_us{0}, wall_us{0},
+      max_wall_us{0}, guest_us{0}, gate_flag{0}, remaining_us_sum{0};
+  std::atomic<uint64_t> wall_hist[kBuckets]{};  // each call's host time
+  std::atomic<uint64_t> late_hist[kBuckets]{};  // each call with a delay: the delays' host time less the time asked
+};
+TimerClassStats g_timer[2][kTimerClasses];  // [0] the simulation's thread, [1] every other thread
+std::atomic<uint32_t> g_timer_sim_object{0};
+std::atomic<int64_t> g_timer_last_report_ns{0};
+std::atomic<uint64_t> g_timer_last_guest_ticks{0};
+
+static uint64_t TimerNowNs() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
+static int Bucket(uint64_t us) {
+  int b = 0;
+  while (b < kBuckets - 1 && us >= kBucketUs[b]) ++b;
+  return b;
+}
+static uint64_t GuestU64(uint8_t* base, uint32_t address) {
+  return (uint64_t(GuestU32(base, address)) << 32) | GuestU32(base, address + 4);
+}
+static double GuestF64(uint8_t* base, uint32_t address) {
+  const uint64_t bits = GuestU64(base, address);
+  double value;
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+static std::string Histogram(std::atomic<uint64_t> (&hist)[kBuckets]) {
+  std::string out;
+  for (int b = 0; b < kBuckets; ++b) {
+    const uint64_t n = hist[b].exchange(0, std::memory_order_relaxed);
+    out += fmt::format("{}{}{}: {}", b ? ", " : "", b < kBuckets - 1 ? "<" : ">=",
+                       b < kBuckets - 1 ? kBucketUs[b] : kBucketUs[kBuckets - 2], n);
+  }
+  return out;
+}
+
+static void TimerCensusReport(uint8_t* base) {
+  const int64_t now = int64_t(TimerNowNs());
+  int64_t last = g_timer_last_report_ns.load(std::memory_order_relaxed);
+  if (last == 0) {
+    if (g_timer_last_report_ns.compare_exchange_strong(last, now))
+      g_timer_last_guest_ticks.store(rex::chrono::Clock::QueryGuestTickCount(), std::memory_order_relaxed);
+    return;
+  }
+  if (now - last < 10'000'000'000LL || !g_timer_last_report_ns.compare_exchange_strong(last, now)) return;
+  const double s = double(now - last) / 1e9;
+  const uint64_t guest_ticks = rex::chrono::Clock::QueryGuestTickCount();
+  const uint64_t guest_delta = guest_ticks - g_timer_last_guest_ticks.exchange(guest_ticks, std::memory_order_relaxed);
+  const uint64_t freq = rex::chrono::Clock::guest_tick_frequency();
+  const double game_scale = GuestF64(base, 0x820E4D38);  // the game's ns a time-base tick
+  const uint32_t close_sleep = GuestU32(base, 0x820E4D30);
+  const uint32_t loop30 = GuestU32(base, 0x83E48438);
+  const uint32_t sim_object = g_timer_sim_object.load(std::memory_order_relaxed);
+  REXLOG_INFO("[ncaa14] time base (ncaa14_timer_census), {:.2f} s of host time: guest ticks {} at the port's {} Hz = "
+              "{:.4f} s ({:.4f}x real time); the game's factor {:.6f} ns a tick (0x820E4D38; 1e9 / the port's "
+              "frequency = {:.6f}), so the game's timers count {:.4f} s; the close-wait Sleep is {} ms "
+              "(0x820E4D30); the 30 Hz loop object {:08X} (the sim's timer waits on {:08X}): period {} ns, "
+              "debt {} ns, since the last tick {} ns",
+              s, guest_delta, freq, freq ? double(guest_delta) / double(freq) : 0.0,
+              freq ? double(guest_delta) / double(freq) / s : 0.0, game_scale, freq ? 1e9 / double(freq) : 0.0,
+              double(guest_delta) * game_scale / 1e9, close_sleep, loop30, sim_object,
+              loop30 ? int64_t(GuestU64(base, loop30 + 64)) : 0, loop30 ? int64_t(GuestU64(base, loop30 + 96)) : 0,
+              loop30 ? int64_t(GuestU64(base, loop30 + 88)) : 0);
+  for (int who = 0; who < 2; ++who) {
+    for (int k = 0; k < kTimerClasses; ++k) {
+      TimerClassStats& t = g_timer[who][k];
+      const uint64_t calls = t.calls.exchange(0, std::memory_order_relaxed);
+      if (calls == 0) {
+        for (auto& h : t.wall_hist) h.store(0, std::memory_order_relaxed);
+        for (auto& h : t.late_hist) h.store(0, std::memory_order_relaxed);
+        continue;
+      }
+      auto take = [](std::atomic<uint64_t>& v) { return v.exchange(0, std::memory_order_relaxed); };
+      const uint64_t delays = take(t.delays), asked = take(t.asked_us), delay = take(t.delay_us),
+                     yields = take(t.yields), yield = take(t.yield_us), wall = take(t.wall_us),
+                     max_wall = take(t.max_wall_us), guest = take(t.guest_us), gate = take(t.gate_flag),
+                     remaining = take(t.remaining_us_sum);
+      const std::string wall_hist = Histogram(t.wall_hist);
+      const std::string late_hist = Histogram(t.late_hist);
+      REXLOG_INFO("[ncaa14] loop timer waits ({}), {:.1f} s, {}: {} calls ({:.1f}/s), {:.1f} ms in them a second "
+                  "(mean {:.0f} us, longest {} us; mean time to go {:.0f} us); {} sleeps asked {:.1f} ms in all, "
+                  "took {:.1f} ms (late {:.0f} us a sleep); {} yields took {:.1f} ms; guest time over host time "
+                  "in them {:.4f}{}; each call's host time (us) {}; each sleeping call's lateness (us) {}",
+                  who ? "other threads" : "the simulation's thread", s, kTimerClassNames[k], calls,
+                  double(calls) / s, double(wall) / 1000.0 / s, double(wall) / double(calls), max_wall,
+                  double(remaining) / double(calls), delays, double(asked) / 1000.0, double(delay) / 1000.0,
+                  delays ? (double(delay) - double(asked)) / double(delays) : 0.0, yields, double(yield) / 1000.0,
+                  wall ? double(guest) / double(wall) : 0.0,
+                  k == kDueRefused ? fmt::format("; the gate's +12 set in {} of them", gate) : std::string(),
+                  wall_hist, late_hist);
+    }
+  }
+}
+
+static void TimerCensusAdd(uint8_t* base, uint32_t timer, uint32_t remaining_seq, uint32_t ready_seq,
+                           const uint64_t (&before)[4], const uint64_t (&after)[4], int64_t asked_100ns_delta,
+                           uint64_t wall_ns, uint64_t guest_ticks) {
+  const int who = t_runs_sim_step ? 0 : 1;
+  if (who == 0) g_timer_sim_object.store(timer, std::memory_order_relaxed);
+  const uint64_t delays = after[0] - before[0], delay_ns = after[1] - before[1];
+  const uint64_t yields = after[2] - before[2], yield_ns = after[3] - before[3];
+  int k = kNoReading;
+  int64_t remaining = 0;
+  if (t_timer_remaining_seq != remaining_seq) {
+    remaining = t_timer_remaining;
+    if (remaining >= 2'000'000) k = kAhead;
+    else if (remaining > 0) k = kClose;
+    else if (t_ready_seq != ready_seq) k = t_ready_result == 0 ? kDueRefused : kDueReady;
+    else k = (delays || yields) ? kDueRefused : kDueReady;
+  }
+  TimerClassStats& t = g_timer[who][k];
+  t.calls.fetch_add(1, std::memory_order_relaxed);
+  const uint64_t wall_us = wall_ns / 1000;
+  t.wall_us.fetch_add(wall_us, std::memory_order_relaxed);
+  uint64_t max = t.max_wall_us.load(std::memory_order_relaxed);
+  while (wall_us > max && !t.max_wall_us.compare_exchange_weak(max, wall_us, std::memory_order_relaxed)) {}
+  t.wall_hist[Bucket(wall_us)].fetch_add(1, std::memory_order_relaxed);
+  if (remaining > 0) t.remaining_us_sum.fetch_add(uint64_t(remaining) / 1000, std::memory_order_relaxed);
+  const uint64_t freq = rex::chrono::Clock::guest_tick_frequency();
+  if (freq) t.guest_us.fetch_add(guest_ticks * 1'000'000 / freq, std::memory_order_relaxed);
+  if (delays) {
+    const uint64_t asked_us = uint64_t(asked_100ns_delta > 0 ? asked_100ns_delta : 0) / 10;
+    t.delays.fetch_add(delays, std::memory_order_relaxed);
+    t.asked_us.fetch_add(asked_us, std::memory_order_relaxed);
+    t.delay_us.fetch_add(delay_ns / 1000, std::memory_order_relaxed);
+    const int64_t late = int64_t(delay_ns / 1000) - int64_t(asked_us);
+    t.late_hist[Bucket(late > 0 ? uint64_t(late) : 0)].fetch_add(1, std::memory_order_relaxed);
+  }
+  if (yields) {
+    t.yields.fetch_add(yields, std::memory_order_relaxed);
+    t.yield_us.fetch_add(yield_ns / 1000, std::memory_order_relaxed);
+  }
+  if (k == kDueRefused && GuestU32(base, 0x83E488EC + 12) != 0) t.gate_flag.fetch_add(1, std::memory_order_relaxed);
+}
+}  // namespace ncaa14
+
+REX_HOOK_RAW(sub_82AAFC10) {
+  __imp__sub_82AAFC10(ctx, base);
+  ncaa14::t_timer_remaining = int64_t(ctx.r3.u64);
+  ++ncaa14::t_timer_remaining_seq;
+}
+
+REX_HOOK_RAW(sub_824F0B48) {
+  __imp__sub_824F0B48(ctx, base);
+  ncaa14::t_ready_result = int(ctx.r3.u32 & 0xFF);
+  ++ncaa14::t_ready_seq;
+}
+
+REX_HOOK_RAW(sub_82AB01D8) {
+  static const bool on = REXCVAR_GET(ncaa14_timer_census);
+  if (!on) {
+    __imp__sub_82AB01D8(ctx, base);
+    return;
+  }
+  ncaa14::TimerCensusReport(base);
+  const uint32_t timer = ctx.r3.u32;
+  uint64_t before[4], after[4];
+  int64_t last_asked, asked_before, asked_after;
+  RexDelayCensusRead(&before[0], &last_asked, &asked_before, &before[1], &before[2], &before[3]);
+  const uint32_t remaining_seq = ncaa14::t_timer_remaining_seq, ready_seq = ncaa14::t_ready_seq;
+  const uint64_t guest0 = rex::chrono::Clock::QueryGuestTickCount();
+  const uint64_t host0 = ncaa14::TimerNowNs();
+  __imp__sub_82AB01D8(ctx, base);
+  const uint64_t host1 = ncaa14::TimerNowNs();
+  const uint64_t guest1 = rex::chrono::Clock::QueryGuestTickCount();
+  RexDelayCensusRead(&after[0], &last_asked, &asked_after, &after[1], &after[2], &after[3]);
+  ncaa14::TimerCensusAdd(base, timer, remaining_seq, ready_seq, before, after, asked_after - asked_before,
+                         host1 - host0, guest1 - guest0);
 }

@@ -440,6 +440,39 @@ u32 KeQueryPerformanceFrequency_entry() {
   return static_cast<uint32_t>(result);
 }
 
+// ncaa14-nx (2026-12-10, console run 7; docs/findings.md 31): the delay census. Each thread keeps its delays' and yields'
+// running totals here (the interval asked, 100 ns units, negative = relative; the host time each took); the app
+// (app/src/ncaa14_keys.cpp's loop-timer census) reads them before and after one call of the game's loop-timer wait.
+// Two clock reads a call; nothing the guest sees changes.
+namespace {
+struct DelayCensus {
+  uint64_t delays = 0;
+  int64_t last_asked_100ns = 0;
+  int64_t asked_100ns_sum = 0;  // relative intervals, as positive 100 ns units
+  uint64_t delay_ns_sum = 0;
+  uint64_t yields = 0;
+  uint64_t yield_ns_sum = 0;
+};
+thread_local DelayCensus t_delay_census;
+uint64_t CensusNowNs() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
+}  // namespace
+}  // namespace rex::kernel::xboxkrnl
+extern "C" void RexDelayCensusRead(uint64_t* delays, int64_t* last_asked_100ns, int64_t* asked_100ns_sum,
+                                   uint64_t* delay_ns_sum, uint64_t* yields, uint64_t* yield_ns_sum) {
+  const auto& c = rex::kernel::xboxkrnl::t_delay_census;
+  *delays = c.delays;
+  *last_asked_100ns = c.last_asked_100ns;
+  *asked_100ns_sum = c.asked_100ns_sum;
+  *delay_ns_sum = c.delay_ns_sum;
+  *yields = c.yields;
+  *yield_ns_sum = c.yield_ns_sum;
+}
+namespace rex::kernel::xboxkrnl {
+
 u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 interval_ptr) {
   rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   XThread* thread = XThread::GetCurrentThread();
@@ -448,7 +481,14 @@ u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 i
     thread->DeliverAPCs();
   }
 
-  X_STATUS result = thread->Delay(processor_mode, alertable, *interval_ptr);
+  const int64_t interval = static_cast<int64_t>(static_cast<uint64_t>(*interval_ptr));
+  const uint64_t start = CensusNowNs();
+  X_STATUS result = thread->Delay(processor_mode, alertable, static_cast<uint64_t>(interval));
+  auto& census = t_delay_census;
+  census.delays++;
+  census.last_asked_100ns = interval;
+  if (interval < 0) census.asked_100ns_sum += -interval;
+  census.delay_ns_sum += CensusNowNs() - start;
 
   if (alertable && result == X_STATUS_USER_APC) {
     thread->DeliverAPCs();
@@ -459,7 +499,11 @@ u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 i
 
 u32 NtYieldExecution_entry() {
   rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
+  const uint64_t start = CensusNowNs();
   rex::thread::MaybeYield();
+  auto& census = t_delay_census;
+  census.yields++;
+  census.yield_ns_sum += CensusNowNs() - start;
   return X_STATUS_SUCCESS;
 }
 
