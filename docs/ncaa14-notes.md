@@ -874,3 +874,10 @@ data), which the PC Renut build compiles.
   pc2 (bulk copies off) in sub_82B2C928 (a null member, a virtual call to 0). Finding 30. Map a host crash offset with
   C:/devkitPro/msys2/clang64/bin/llvm-symbolizer.exe --obj=app/out/pc/renut.exe --relative-address 0xOFFSET (the
   offset from the Windows Application log's APPCRASH event).
+- post_codegen_8 (07:07-07:58) applied the ship list: 948 bulk copies default on, 3,487 off (3 of the list's 3,490
+  left out by the generator). Switch build 34 (08:00-09:10, IN_PLACE=ON, -j2; scratch build_switch_inplace_j2.bat,
+  since `set` inline in `cmd //c` from Git Bash did not reach the script): 0 errors, check_exc_veneers clean, NRO
+  158.7 MB. nx63 (out/emu_nx63.toml): "948 copies are their generated functions (948 of them bulk), 3487 marked off
+  stay generated"; loading gone at 75 s, the main menu at 92 s with START, PLAY NOW -> EXHIBITION, the game loaded
+  and the coin toss shown at 219 s. Stopped there by the memory rule (physical 88 %, Ryujinx 10.3 GB), so no snaps in
+  the emulator. One [error] line (the delta layout guard), no bad call, no fatal.
