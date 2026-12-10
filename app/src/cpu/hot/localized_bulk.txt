@@ -292,7 +292,7 @@
 831456C8 off unverified: 198767 guarded calls stopped at a real call in pc1.log (+1 more); 484 console samples, 74 instructions, 2 direct callees
 83B9FA80 482 console samples, 242 instructions, 6 direct callees
 83960738 off unverified: 0 whole calls compared in pc1.log (+1 more), 40000 guarded calls stopped at a real call in pc1.log (+1 more); 479 console samples, 236 instructions, 6 direct callees
-83B9B790 478 console samples, 156 instructions, 6 direct callees
+83B9B790 off findings-30 guard difference (pc4, build 56: a lane byte 0x7f/0xff after 11569 clean calls); 478 console samples, 156 instructions, 6 direct callees
 836A28C8 off unverified: 3347 guarded calls stopped at a real call in pc1.log (+1 more); 478 console samples, 674 instructions, 13 direct callees
 824593C8 off unverified: 0 whole calls compared in pc1.log (+1 more), 81286 guarded calls stopped at a real call in pc1.log (+1 more); 477 console samples, 104 instructions, 4 direct callees
 82468680 off unverified: 0 whole calls compared in pc1.log (+1 more), 908539 guarded calls stopped at a real call in pc1.log (+1 more); 473 console samples, 36 instructions, 3 direct callees
@@ -337,7 +337,7 @@
 8395F680 off unverified: 787 guarded calls stopped at a real call in pc1.log (+1 more); 414 console samples, 76 instructions, 5 direct callees
 82DD1DB0 off unverified: 0 whole calls compared in pc1.log (+1 more), 552887 guarded calls stopped at a real call in pc1.log (+1 more); 412 console samples, 52 instructions, 1 direct callees
 82DD8A40 off unverified: 5752 guarded calls stopped at a real call in pc1.log (+1 more); 412 console samples, 62 instructions, 2 direct callees
-83B98E20 411 console samples, 194 instructions, 5 direct callees
+83B98E20 off findings-30 guard difference (pc4, build 56: a lane byte 0xff/0x7f after 12095 clean calls); 411 console samples, 194 instructions, 5 direct callees
 82C1C250 410 console samples, 30 instructions, 0 direct callees
 8390CE48 410 console samples, 230 instructions, 3 direct callees
 830D6AF8 off unverified: 0 whole calls compared in pc1.log (+1 more); 409 console samples, 76 instructions, 0 direct callees
