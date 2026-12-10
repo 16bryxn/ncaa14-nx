@@ -811,3 +811,15 @@ data), which the PC Renut build compiles.
   "NCAA sim" named at 7 s (mask 0x7, 0x3B: the emulator's first launch), 30.0 fps in the menus, the usual errors only.
 - Console package run4 (out/console_pkg/run4): launch 1 the cap; launch 2 the cap plus "NCAA sim" on cores 2-3 at
   0x2E.
+
+## Console run 4 results, the machine copies, console package run5 (2026-12-09 evening)
+- Run 4 (finding 26): the cap alone about 0.70x at 1785 MHz; launch 2's freezes a priority inversion (the sim raised
+  above the workers it spin-waits on); the sim CPU-bound in its own code. Its system calls (13.6 %) are its job
+  spin-wait's yields (about 6 %), the loop timer, and waking workers; the spin-wait can block (sub_82488530 /
+  sub_82A23798), kept for the next post_codegen.
+- The machine copies: post_codegen_6 (4,436), PC build 52, verify_bulk1 (loading only) and verify_bulk2 (play: 3
+  differences, two copy-tool bugs in tools/ssasr_native_gen.py's raw rewrite and a NaN sign); post_codegen_7 (4,435),
+  PC build 53 (stale PCH) and 54, verify_bulk3 (one race on a copied buffer, otherwise clean).
+- Switch build 30 (copies in place, ncaa14_play_frame_cap). nx30 (out/emu_nx30.toml): 4,435 copies in place, the cap
+  on at boot (intro videos) and off from the first menu (59.9 fps), the usual 19 errors.
+- Console package run5 (out/console_pkg/run5): build 30, `ncaa14_play_frame_cap = 30`, run 4's launch-1 placement.
