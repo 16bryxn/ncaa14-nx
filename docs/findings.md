@@ -911,5 +911,22 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     another thread) rather than a wrong copy. The dense guard also slows the threads a great deal, which changes the
     timing. sub_82BD3888 does not ship anyway (sys class: it stopped at RtlLeaveCriticalSection under a callee).
     Build 50's 7 PC runs played without a crash, so something since then makes it more likely, or the routes differ
-    (these routes press A into plays). Next: a PC run of the shipping set (948 copies) in play, and one with the
-    copies off, on the same route.
+    (these routes press A into plays).
+- **pc4 (PC build 56, the 948 shipping copies, the default light guard: 64 calls a thread, then 1 in 4096; 10:06-10:26):**
+  an Exhibition (Miss St at Alabama) from 321 s to the 1200 s limit, about 15 minutes of play with A pressed every
+  4 s (real snaps for most of it; near the end a kick's help box kept reopening). No crash, no bad call. So the crash
+  in play is intermittent, and the shipping set did not cause it in 15 minutes. The title took START at 321 s of
+  uptime (the driver missed the loading screen and pressed nothing before): the title-START cutoff of finding 28 did
+  not show on the PC.
+  - Two more differences, in shipping copies: sub_83B9B790 (+12 of a 17-byte range, copy 0x7f, original 0xff) and
+    sub_83B98E20 (+28 of 32, 0xff against 0x7f), the same lane-byte pattern, after 11,569 and 12,095 clean compared
+    calls in pc1/pc3 (the Switch: about 216 each). The input that makes it is rare. Both are off (14401e59), 946 copies
+    on; post_codegen 9 and Switch build 35 take them out, and run6 waits for build 35.
+  - The likely cause, not proven: the copies are made of the same generated statements, but the compiler may swap
+    the operands of a commutative float operation, and when both operands are NaNs, x86 returns the first one's NaN
+    (and its sign). Neither form is then the 360's own NaN. Showing it needs the guard to log the whole lane (a NaN
+    in both forms would settle it).
+- **A slip (2026-12-10, PC build 56):** the first PC build attempt printed vcvars' "vswhere.exe is not recognized"
+  and kept going, while I started a second one, so two PC builds ran in app/out/pc at once (each -j2). A third run
+  alone afterwards found nothing to do (ninja: no work to do), so the build folder is consistent. The scratch wrapper
+  now puts the VS Installer folder on PATH.
