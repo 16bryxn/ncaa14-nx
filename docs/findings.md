@@ -748,10 +748,12 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 28. Builds 31-33 in the emulator: the title screen ignores START after the attract video (open, possibly intermittent)
 
-- **Tag:** open, possibly intermittent. **Status:** the bisect stopped at nx62 (the user's decision, 2026-12-10). The
-  user tests title START on the console in run6, both right away and after the attract video has played. If it fails
-  there, it is investigated again with the console as the test. As a precaution, run6 ships with the bisect's final
-  9 suspects off (see the end of this entry).
+- **Tag:** open, parked (the user's decision, 2026-12-10). **What it is:** an uptime cutoff. With the copies on, the
+  title ignores START after about 3 minutes; before that it takes it. Probably an old issue that the slower boots
+  expose, not caused by the copies. **Status:** all work and tests on it stopped (the user: "Stop all work on the
+  title START issue now"). The user checks the title on the console in run6. It is fixed later, as its own task,
+  only if it shows up on real hardware. As a precaution, run6 ships with the bisect's final 9 suspects off (see the
+  end of this entry).
 - **What:** on the "PRESS START" screen the game reads START (input_script logs each press as seen by its GetState
   reads) and does not leave the screen; after about 30 s it goes back to the attract videos. A and the D-pad act on
   the attract video and in the menus (nx33).
@@ -808,7 +810,12 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     uptime rather than the attract loop (that title came straight after loading).
   - **swg2, scripted** (the first 200 calls, then 1 in 64): loading ended at 156 s, and START from then on reached
     the main menu at 181 s.
-  - **swg2, the user's run**: driven with a controller, no input script.
+  - **swg2, the user's run** (driven with a Pro Controller, no input script): START skipped the intro videos, but
+    the title (196 s) ignored it, went to the attract video at 270 s and came back at 328 s. The user: "the start
+    button registers but not for the start menu ... It works for the intro video sequence but not for the get into
+    the main menu button". The guard saw 1,759 copies over 1.49 million calls, 0 differences. So a real controller
+    shows it too, and the title's START handling stops working after about 3 minutes of uptime with the copies on.
+    START on the title at 128 s (nx57) and at about 181 s (swg2 scripted) worked; at 196 s and later it did not.
 - **Not done (the user's decision):** narrowing the 138 again, and repeat runs to measure the failure rate. Open
   questions:
   - whether a build with no copies at all ever fails late;
