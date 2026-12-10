@@ -97,6 +97,35 @@ def guard_counts(spec):
     return {a: (total[a], nc[a]) for a in total}
 
 
+def check_counts(spec):
+    """A check source (the user's decision, 2026-12-10: the PC measures, the Switch checks): runs joined by ',', one
+    run's rotated files by '+'. Returns (the copies with a [hot] DIFFERENCE line, copies reached, the differences
+    and calls compared the runs' last summary lines give, merged-load differences)."""
+    diff, reached, total_diff, compared, merged = set(), set(), 0, 0, 0
+    for run in spec.split(','):
+        last = None
+        for path in run.split('+'):
+            for l in open(path, encoding='utf-8', errors='replace'):
+                m = re.search(r'\[hot\] DIFFERENCE (sub_[0-9A-F]{8}) ', l)
+                if m:
+                    diff.add(m.group(1)[4:])
+                if '[hot] DIFFERENCE merged load' in l:
+                    merged += 1
+                m = re.search(r'bulk reached sub_([0-9A-F]{8}) ', l)
+                if m:
+                    reached.add(m.group(1))
+                if 'native copies:' in l and 'differences:' in l:
+                    t = l[:24]
+                    if last is None or t >= last[0]:
+                        last = (t, l)
+        if last:
+            m = re.search(r'(\d+) calls compared so far', last[1])
+            compared += int(m.group(1)) if m else 0
+            m = re.search(r'differences: (\d+)', last[1])
+            total_diff += int(m.group(1)) if m else 0
+    return diff, reached, total_diff, compared, merged
+
+
 def guest_samples():
     import switch_hot_bulk as shb
     guest = 0
@@ -115,6 +144,8 @@ def main():
     ap.add_argument('--level', choices=LEVELS, default=None,
                     help='the least strict class allowed (default: all with guard logs, whole without)')
     ap.add_argument('--guard-log', action='append', default=[])
+    ap.add_argument('--check-log', action='append', default=[],
+                    help='a check source (the Switch guard runs): a copy with a [hot] DIFFERENCE there fails; no counts')
     ap.add_argument('--min-compared', type=int, default=100)
     ap.add_argument('--write', action='store_true')
     ap.add_argument('--tsv', default=os.path.join(ROOT, 'out', 'copy_rules.tsv'))
@@ -125,6 +156,11 @@ def main():
 
     logs = [(p.split(',')[0] + (f' (+{p.count(",")} more)' if ',' in p else ''), guard_counts(p))
             for p in a.guard_log]
+    checks = [(p.split(',')[0] + (f' (+{p.count(",")} more)' if ',' in p else ''), check_counts(p))
+              for p in a.check_log]
+    for p, (d, reached, nd, comp, merged) in checks:
+        print(f'check source {p}: {len(reached)} copies reached, {comp} calls compared, {nd} differences '
+              f'({len(d)} copies named), {merged} merged-load differences')
     lines = open(BULK, encoding='utf-8').read().splitlines()
     rows = []
     for i, l in enumerate(lines):
@@ -146,6 +182,9 @@ def main():
                 measured.append(f'{c} whole calls compared in {os.path.basename(p)}')
             if nc:
                 measured.append(f'{nc} guarded calls stopped at a real call in {os.path.basename(p)}')
+        for p, (d, _, _, _, _) in checks:
+            if addr in d:
+                measured.append(f'a guard difference in {os.path.basename(p)}')
         if reasons is None:
             measured.insert(0, 'no copy header')
         rows.append(dict(i=i, addr=addr, opts=opts, what=what, n=int(s.group(1)) if s else 0, cls=cls,
