@@ -772,8 +772,41 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 - **Candidates:** sub_836527C8 (the only caller of the XamInputGetState thunk sub_83080088, 718 instructions, in the
   copies list) and its callers (sub_83653488); what is specific to the Switch build (in place: no hooks, the copies
   inlinable; GCC instead of clang).
-- **Next:** a Switch build with the copies hooked (IN_PLACE=OFF): if the title takes START there, the in-place form
-  is at fault; if not, bisect the copies in the emulator by their keys (banjo_cpu_native_sub_XXXXXXXX=false).
+- **Build 33 (the copies hooked, IN_PLACE=OFF, no guard forms):** nx39 (banjo_cpu_native_bulk = false) took START
+  (3 reads over 255 ms, the main menu at 314 s); with the copies on START is ignored as in place. So the hooked form
+  fails on the Switch too: a bulk copy compiled by GCC, not the in-place form. nx40 (the pad path off:
+  sub_836527C8, sub_83652608, sub_83652118) still ignored START: those three are not it.
+- **Bisect (2026-12-10, nx41 on):** the scratchpad's bisect_start.py runs build 33 with only half of the candidates
+  on (each other copy off by its key). It sends START on each title capture and A on the attract video. A step is bad
+  if six title captures go by with no main menu (compared by the menu's fixed bottom bar), good if a menu appears.
+  Log: out/bisect_start.log.
 - Ryujinx gives the NRO no log folder, so the stall watchdog's on-demand dump (stall_dump) is off there; the CPU
   sampler records no stacks in the emulator.
+
+## 29. Copies ship only if verified: what the guard can see (rule of 2026-12-10)
+
+- **Tag:** TOOLING (the copy list). **Status:** rule set; rules 2 and 3 to be measured.
+- **Rule (the user's, after finding 28):** a copy ships only if it was verified. (1) Leave out every copy that makes
+  system or import calls (the guard cannot check past them). (2) Leave out the copies the verify route never reached,
+  or extend the route (menus, Dynasty, Road to Glory, saves). (3) Where possible, run the guard on the Switch build
+  itself (emulator or console), so GCC and the in-place form are checked, not only the PC's clang.
+- **Rule 1, from the copies' headers** (each n_X.h lists its "real calls", where a guarded call stops, with the
+  reason; the scratchpad's copy_rules.py, out/copy_rules.tsv). Sample counts come from the console profiles run3 and
+  run4: 783,802 samples in guest code. The list's 4,438 copies hold 724,141 of them (92.4 %).
+
+  | class | copies | share of guest-code samples |
+  |---|---|---|
+  | no real call (every path compared whole) | 1,949 | 47.5 % |
+  | real calls only into app hooks, non-generated functions or too-large call trees | 254 | 13.1 % |
+  | an indirect call (its target unknown) | 1,758 | 23.7 % |
+  | a system/import call, direct or under a callee (Xam/Ke imports, the time base, setjmp/longjmp, host memory, MMIO) | 477 | 8.1 % |
+
+  Rule 1 leaves 3,961 copies (84.3 %). If indirect calls count too (their targets may be imports, and the guard stops
+  there all the same), 2,203 copies remain (60.6 %). Only the 1,949 copies with no real call (47.5 %) are compared
+  over every path.
+- **Rule 2:** verify_bulk4's route reached 3,601 of 4,435 copies, but no run so far logged them one by one. The next
+  PC verify sets banjo_hot_bulk_lines = true ("[hot] bulk reached sub_X: N compared, M not comparable") so
+  copy_rules.py can apply the rule per copy.
+- **Rule 3:** tools/build_switch_guard.bat builds app/out/switch-guard (guard forms ON, copies hooked; no codegen
+  rerun). In the emulator the dense guard is slow, but it compares GCC's code.
 
