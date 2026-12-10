@@ -881,3 +881,11 @@ data), which the PC Renut build compiles.
   stay generated"; loading gone at 75 s, the main menu at 92 s with START, PLAY NOW -> EXHIBITION, the game loaded
   and the coin toss shown at 219 s. Stopped there by the memory rule (physical 88 %, Ryujinx 10.3 GB), so no snaps in
   the emulator. One [error] line (the delta layout guard), no bad call, no fatal.
+- PC build 56 (948 copies) and pc4: 15 minutes of an Exhibition, no crash; the title took START at 321 s; two lane-byte
+  differences in shipping copies (sub_83B9B790, sub_83B98E20), turned off (14401e59). post_codegen_9 (10:27-11:18):
+  946 on, 3,489 off. Switch build 35 (11:19-11:31, only the copy shards rebuilt): 0 errors, check_exc_veneers clean,
+  NRO md5 8081ed02fc2bcb14804cd89af2255856. nx64 (out/emu_nx64.toml): 946 copies in place, the main menu at 105 s,
+  the Exhibition's first snap at 423 s (a pass in the air); stopped there by the memory watch at 97 % physical (the
+  user's limit since 09:20). No bad call, no fatal.
+- Console package run6 (out/console_pkg/run6): build 35, run5's toml settings, README with the title-START check (at
+  once and after the attract video) and the play routine. Not yet run on the console.
