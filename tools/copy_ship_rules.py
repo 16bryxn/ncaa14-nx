@@ -19,7 +19,8 @@ class: the measurement alone decides). Default: all with guard logs (the user's 
 level that is still fully verified), whole without them.
 Rule 2, measured: each --guard-log is one source, either a guard run's log with banjo_hot_bulk_lines = true
 ('[hot] bulk reached sub_X on: N compared, M not comparable'), or several runs of the same platform joined by
-commas (a route split over runs: their counts are added). In EVERY source a copy needs at least --min-compared
+commas (a route split over runs: their counts are added). One run's rotated log files are joined by '+'
+(a.log+a.1.log: the counts only grow, so each copy's highest is taken). In EVERY source a copy needs at least --min-compared
 guarded calls compared whole, and NONE stopped at a real call (M = 0: no guarded call reached the code after one).
 Give both a PC verify source and a Switch guard source (tools/build_switch_guard.bat; rule 3). With no log, rule 2
 is not applied (said so) and only level whole can be used.
@@ -79,14 +80,17 @@ def guard_counts(spec):
     """One source: a log, or several runs of one platform joined by commas (their counts added up)."""
     total = collections.Counter()
     nc = collections.Counter()
-    for path in spec.split(','):
+    for run in spec.split(','):
         got = {}
-        for l in open(path, encoding='utf-8', errors='replace'):
-            m = re.search(r'bulk reached sub_([0-9A-F]{8}) \w+: (\d+) compared, (\d+) not comparable', l)
-            if m:
-                got[m.group(1)] = (int(m.group(2)), int(m.group(3)))  # the counts only grow: the last line wins
+        for path in run.split('+'):  # one run's log files (a rotated log): its counts only grow, the highest wins
+            for l in open(path, encoding='utf-8', errors='replace'):
+                m = re.search(r'bulk reached sub_([0-9A-F]{8}) \w+: (\d+) compared, (\d+) not comparable', l)
+                if m:
+                    c, n = int(m.group(2)), int(m.group(3))
+                    o = got.get(m.group(1), (0, 0))
+                    got[m.group(1)] = (max(o[0], c), max(o[1], n))
         if not got:
-            sys.exit(f'{path}: no "[hot] bulk reached" lines (the run needs banjo_hot_bulk_lines = true)')
+            sys.exit(f'{run}: no "[hot] bulk reached" lines (the run needs banjo_hot_bulk_lines = true)')
         for a, (c, n) in got.items():
             total[a] += c
             nc[a] += n
