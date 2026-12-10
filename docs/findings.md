@@ -835,6 +835,15 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 - **Rule 2:** verify_bulk4's route reached 3,601 of 4,435 copies, but no run so far logged them one by one. The next
   PC verify sets banjo_hot_bulk_lines = true ("[hot] bulk reached sub_X: N compared, M not comparable") so
   copy_rules.py can apply the rule per copy.
+- **The guard never compares past a real call** (banjo_hot_guest.cpp, THE GUARD): at an indirect call, an import or
+  a hooked function, both forms stop and only their stores before the stop are compared. So no run can compare an
+  excluded copy past its calls. What a run can show is per copy: how many guarded calls ran whole, and how many
+  stopped at a real call (M).
+- **The user's decision (2026-12-10):** use the least strict level that is still fully verified, not the strictest
+  by default (the strictest keeps 47.4 %). So tools/copy_ship_rules.py measures rule 2: in every source (PC verify
+  runs, the Switch guard run) a copy needs at least 100 guarded calls compared whole and none stopped at a real call
+  (M = 0). Its new level `all` (the default with logs) lets a copy of any class in on that measurement. The report
+  shows each class's count, share and measured pass, and each level's result.
 - **Rule 3:** tools/build_switch_guard.bat builds app/out/switch-guard (guard forms ON, copies hooked; no codegen
   rerun). In the emulator the dense guard is slow, but it compares GCC's code.
 
