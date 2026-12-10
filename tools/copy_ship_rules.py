@@ -11,9 +11,10 @@ with the reason. --level picks how strict this is:
             base, setjmp/longjmp, host memory, MMIO)
   indirect  and the ones with an indirect call (its target is unknown and may be an import; the guard stops there too)
   whole     and the ones with any real call: only copies the guard compares whole on every path (the default)
-Rule 2: no copy a verify run did not reach and compare. Each --guard-log is a guard run's log with
-banjo_hot_bulk_lines = true ('[hot] bulk reached sub_X on: N compared, M not comparable'). A copy must have at least
---min-compared whole calls compared in EVERY log given, so give both a PC verify log and a Switch guard log
+Rule 2: no copy a verify run did not reach and compare. Each --guard-log is one source: a guard run's log with
+banjo_hot_bulk_lines = true ('[hot] bulk reached sub_X on: N compared, M not comparable'), or several runs of the
+same platform joined by commas (a route split over runs: their counts are added). A copy must have at least
+--min-compared whole calls compared in EVERY source given, so give both a PC verify source and a Switch guard source
 (tools/build_switch_guard.bat; rule 3) when there is one. With no log, rule 2 is not applied (said so).
 
 --write marks every copy that fails with `off` in app/src/cpu/hot/localized_bulk.txt, so it stays generated code. Its
@@ -67,13 +68,22 @@ def classify(reasons):
     return 'other' if reasons else 'none'
 
 
-def guard_counts(path):
-    got = {}
-    for l in open(path, encoding='utf-8', errors='replace'):
-        m = re.search(r'bulk reached sub_([0-9A-F]{8}) \w+: (\d+) compared, (\d+) not comparable', l)
-        if m:
-            got[m.group(1)] = (int(m.group(2)), int(m.group(3)))  # the counts only grow: the last line wins
-    return got
+def guard_counts(spec):
+    """One source: a log, or several runs of one platform joined by commas (their counts added up)."""
+    total = collections.Counter()
+    nc = collections.Counter()
+    for path in spec.split(','):
+        got = {}
+        for l in open(path, encoding='utf-8', errors='replace'):
+            m = re.search(r'bulk reached sub_([0-9A-F]{8}) \w+: (\d+) compared, (\d+) not comparable', l)
+            if m:
+                got[m.group(1)] = (int(m.group(2)), int(m.group(3)))  # the counts only grow: the last line wins
+        if not got:
+            sys.exit(f'{path}: no "[hot] bulk reached" lines (the run needs banjo_hot_bulk_lines = true)')
+        for a, (c, n) in got.items():
+            total[a] += c
+            nc[a] += n
+    return {a: (total[a], nc[a]) for a in total}
 
 
 def guest_samples():
@@ -94,10 +104,8 @@ def main():
     ap.add_argument('--tsv', default=os.path.join(ROOT, 'out', 'copy_rules.tsv'))
     a = ap.parse_args()
 
-    logs = [(p, guard_counts(p)) for p in a.guard_log]
-    for p, g in logs:
-        if not g:
-            sys.exit(f'{p}: no "[hot] bulk reached" lines (the run needs banjo_hot_bulk_lines = true)')
+    logs = [(p.split(',')[0] + (f' (+{p.count(",")} more)' if ',' in p else ''), guard_counts(p))
+            for p in a.guard_log]
     lines = open(BULK, encoding='utf-8').read().splitlines()
     rows = []  # (index, addr, opts, what, samples, class, reasons, verdict)
     for i, l in enumerate(lines):
