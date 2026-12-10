@@ -834,5 +834,7 @@ data), which the PC Renut build compiles.
 - The PC verify's memcpy differences (verify_bulk2/3) were not a race, as first written: guest physical memory ran out
   (no toml, record heap 64 MiB, findings 2) and a texture went to guest 0x60004, inside the store cards. The port's
   default is now 16 MiB on every platform; the guard names a difference in the cards.
-- Next: PC build 55, verify_bulk4 (0 differences expected), Switch build 31 (no codegen or post_codegen), the veneer
+- PC build 55 and verify_bulk4 (22:40-22:55): 16 MiB record heap, no allocation failures, 0 differences in 683
+  million compared calls.
+- Next: Switch build 31 (no codegen or post_codegen), the veneer
   check, an emulator run, then console package run6. The PGO training build waits until then.

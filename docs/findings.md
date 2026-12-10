@@ -685,6 +685,10 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   verify_bulk3's original=0x00 is such a card clear. The copy is not at fault; the exhausted heap and the null-based
   write are real bugs (finding 2, now fixed in the port's default). The guard now says so when a differing byte is
   in the cards. These runs did not see the run5 crash (finding 27): that was the Switch's exception return.
+- **verify_bulk4 (PC build 55, the 16 MiB default, verify_bulk3's route, 2026-12-09 22:40-22:55):** "Record heap: 16
+  MiB", 0 "physical memory not available", 3,601 of 4,435 copies reached, 683 million calls compared, **0
+  differences** (1,355 differed once and not when repeated, the guard's usual category for memory another thread
+  changed between passes; 321,268 NaN-sign-only register matches).
 - **The simulation's system calls (run 4's reports 4-7, 42,710 "NCAA sim" samples; not in the copies batch):** 13.6 %
   of its samples, in four kinds:
   - svcSleepThread 7.7 %: the job spin-wait's yields (sched_yield <- rex::thread::MaybeYield <- sub_82A21FC0 <-
@@ -716,8 +720,8 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 27. A linker veneer in the Switch exception return clobbered x16: run5 crashed after the EA SPORTS video
 
-- **Tag:** SDK (sdk/src/core/exception_handler_switch.cpp: any port whose image grows past 128 MB). **Status:** fixed,
-  build 31 to verify; tools/check_exc_veneers.py checks every Switch link (tools/build_switch.bat).
+- **Tag:** SDK (sdk/src/core/exception_handler_switch.cpp: any port whose image grows past 128 MB). **Status:** fixed
+  (0b2ed3c6), Switch build 31 to verify; tools/check_exc_veneers.py checks every Switch link (tools/build_switch.bat).
 - **What:** the exception entry ended with `bl svcReturnFromException`. ReturnFromException takes x0-x8, lr, sp, pc and
   pstate from the exception frame but x9-x28 from the registers live at the svc. Build 30's machine copies grew the
   image so that libnx's svc stubs (0x865a16c) were beyond a bl's reach from the entry (0x55f718); the linker routed the
