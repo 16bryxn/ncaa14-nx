@@ -156,6 +156,10 @@ def main():
 
     logs = [(p.split(',')[0] + (f' (+{p.count(",")} more)' if ',' in p else ''), guard_counts(p))
             for p in a.guard_log]
+    # A guard difference fails a copy in a measuring source too (findings 30: pc1's 13 copies).
+    log_diffs = [(lbl, check_counts(p)[0]) for (lbl, _), p in zip(logs, a.guard_log)]
+    for lbl, d in log_diffs:
+        print(f'guard source {lbl}: {len(d)} copies with a guard difference: {" ".join(sorted(d))}')
     checks = [(p.split(',')[0] + (f' (+{p.count(",")} more)' if ',' in p else ''), check_counts(p))
               for p in a.check_log]
     for p, (d, reached, nd, comp, merged) in checks:
@@ -182,6 +186,9 @@ def main():
                 measured.append(f'{c} whole calls compared in {os.path.basename(p)}')
             if nc:
                 measured.append(f'{nc} guarded calls stopped at a real call in {os.path.basename(p)}')
+        for p, d in log_diffs:
+            if addr in d:
+                measured.append(f'a guard difference in {os.path.basename(p)}')
         for p, (d, _, _, _, _) in checks:
             if addr in d:
                 measured.append(f'a guard difference in {os.path.basename(p)}')
