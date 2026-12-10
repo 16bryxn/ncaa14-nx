@@ -123,7 +123,14 @@ void NcaaPlayFrameCap() {
   const uint32_t obj = g ? be32(g) : 0;
   const uint8_t *o = obj ? renut::gpu::GuestPtr<const uint8_t>(obj) : nullptr;
   const float hz = o ? std::bit_cast<float>(be32(o + 52)) : 0.0f;
-  const int play = hz > 1.0f && hz < 45.0f ? 1 : 0;
+  // ncaa14-nx (2026-12-09 night): not armed until the loop has run at 60 Hz once (the first menu). At boot the game
+  // also runs it at 30 Hz, so the cap capped the intro videos, which are not play. (First suspected of the emulator's
+  // title screen ignoring START, nx32-nx35; nx37 ignored it with an uncapped boot too: not the cause, docs/findings.md
+  // 28.)
+  static bool armed = false;
+  if (hz >= 45.0f)
+    armed = true;
+  const int play = armed && hz > 1.0f && hz < 45.0f ? 1 : 0;
   if (play == state)
     return;
   state = play;

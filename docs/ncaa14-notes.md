@@ -838,3 +838,16 @@ data), which the PC Renut build compiles.
   million compared calls.
 - Next: Switch build 31 (no codegen or post_codegen), the veneer
   check, an emulator run, then console package run6. The PGO training build waits until then.
+
+## Build 31/32 in the emulator, the START problem (2026-12-10 00:00-)
+
+- Switch build 31 (the exception-return fix): check_exc_veneers clean; the entry has `svc #0x29` / `svc #0x28`.
+  nx31 (360 s, no presses): as nx30, the usual 19 errors, 59.9 fps in the menus. nx32-nx35: boot and intro videos
+  every time, no fault; nx33 reached the first game's load (Tennessee at Alabama) when its 600 s ran out.
+- The title screen ignores START with builds 31/32 (findings 28): nx32, nx34, nx35, nx37; nx33 took one. Build 29
+  (nx38, run 4's NRO staged as app/out/run4nro) took it at once. The PC with the copies running (live_copies2) did too.
+- Switch build 32: ncaa14_play_frame_cap armed only after the first menu (the cap is for play; not the START cause).
+  nx36 hung at boot (0 draws), nx37 the same toml booted normally.
+- Live-press helpers (scratch): nextcap.sh waits for the next capture on the SD; the live file is copied into each
+  run's folder and emptied after it (the reader replays a non-empty file from its first line).
+

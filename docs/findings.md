@@ -745,3 +745,35 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   memcpy difference was first written off as a race (finding 26); it was not this crash, but it was a real bug too
   (finding 2's exhausted heap). Find the cause, look for the same mistake elsewhere, fix the tool, and re-verify before
   the next console package.
+
+## 28. Builds 31-32 in the emulator: the title screen ignores START (open)
+
+- **Tag:** open (the machine copies in place are the lead suspect). **Status:** under investigation; console package
+  run6 held until it is understood.
+- **What:** on the "PRESS START" screen the game reads START (input_script logs each press as seen by its GetState
+  reads) and does not leave the screen; after about 30 s it goes back to the attract videos. A and the D-pad act on
+  the attract video and in the menus (nx33).
+- **Runs (emulator, live presses):**
+  - Build 26/27 (no machine copies): nx27, nx28 took START (holds 200 and 278 ms; nx28's first, 38 ms, did not).
+  - Build 29 (console run 4's NRO, no copies, no play cap): nx38 took the first START (3 reads over 259 ms).
+  - Build 31 (copies in place, exception-return fix): nx32 (play cap 30) 4 presses ignored; nx33 (cap off) took the
+    first one (3 reads over 303 ms); nx34 (cap 30) 3 ignored, including 30-read holds of 414-416 ms; nx35
+    (frame_cap = "30", run 4's setting) ignored.
+  - Build 32 (the play cap armed only after the first menu): nx36 hung at boot (0 draws, no guest thread after 23 s;
+    not seen before or in nx37); nx37 (an uncapped boot) ignored a 44 ms press, a 418 ms one and a train of 16
+    400 ms presses every 2 s across the whole title window.
+  - The play cap is not the cause (nx37). Hold length alone is not (the 400 ms trains).
+  - With the copies the game reads the pad about 6 times as often: 3 reads in 25-50 ms (build 29: 259 ms), 30 reads in
+    about 416 ms (about 70 a second against 12).
+- **PC:** live_copies2 (PC build 55, the copies hooked and running, no guard): START at 26 s, the main menu and the
+  team select as scripted. So the copies' logic works under clang with hooks; the guard (verify_bulk4, 0
+  differences) compares most of these calls only up to their first call (90 % "not comparable"), so a copy whose
+  error comes after a call is not ruled out by it.
+- **Candidates:** sub_836527C8 (the only caller of the XamInputGetState thunk sub_83080088, 718 instructions, in the
+  copies list) and its callers (sub_83653488); what is specific to the Switch build (in place: no hooks, the copies
+  inlinable; GCC instead of clang).
+- **Next:** a Switch build with the copies hooked (IN_PLACE=OFF): if the title takes START there, the in-place form
+  is at fault; if not, bisect the copies in the emulator by their keys (banjo_cpu_native_sub_XXXXXXXX=false).
+- Ryujinx gives the NRO no log folder, so the stall watchdog's on-demand dump (stall_dump) is off there; the CPU
+  sampler records no stacks in the emulator.
+
