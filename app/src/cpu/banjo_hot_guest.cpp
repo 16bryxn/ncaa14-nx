@@ -996,6 +996,13 @@ Outcome Attempt(Hook& h, PPCContext& ctx, uint8_t* base, Scratch& t, std::string
         while (now[k] == t.native_out[off + k]) ++k;
         diff = fmt::format("memory {:#010x} (+{} of the written range {:#010x}+{}) copy={:#04x} original={:#04x}",
                            r.addr + k, k, r.addr, r.len, t.native_out[off + k], now[k]);
+        // ncaa14-nx (2026-12-09, verify_bulk2/3): the store cards are guest bytes 0-0xFFFFF (page P's card at P), so
+        // a range there is overwritten by every thread's card marks while it is compared. A game writes there only
+        // through a null-based pointer: in both runs a D3D texture whose physical allocation had failed (guest
+        // physical memory exhausted, docs/findings.md 2). Still a difference, still a real bug, but not the copy's.
+        if (r.addr + k < 0x100000u)
+          diff += "; the address is in the store cards (guest 0-1 MB): a null-based write, most likely after a "
+                  "failed allocation (look for \"physical memory not available\" just before)";
         break;
       }
       off += r.len;

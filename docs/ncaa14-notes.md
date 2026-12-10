@@ -819,7 +819,20 @@ data), which the PC Renut build compiles.
   sub_82A23798), kept for the next post_codegen.
 - The machine copies: post_codegen_6 (4,436), PC build 52, verify_bulk1 (loading only) and verify_bulk2 (play: 3
   differences, two copy-tool bugs in tools/ssasr_native_gen.py's raw rewrite and a NaN sign); post_codegen_7 (4,435),
-  PC build 53 (stale PCH) and 54, verify_bulk3 (one race on a copied buffer, otherwise clean).
+  PC build 53 (stale PCH) and 54, verify_bulk3 (one difference, first read as a race; see the next section).
 - Switch build 30 (copies in place, ncaa14_play_frame_cap). nx30 (out/emu_nx30.toml): 4,435 copies in place, the cap
   on at boot (intro videos) and off from the first menu (59.9 fps), the usual 19 errors.
 - Console package run5 (out/console_pkg/run5): build 30, `ncaa14_play_frame_cap = 30`, run 4's launch-1 placement.
+
+## Console run5 crash, its cause, and the verify difference (2026-12-09 night)
+
+- Run5 crashed in both launches right after the EA SPORTS logo: memcpy's copy (sub_82B736F0) read guest 0xBFE00000,
+  9 MB past a 40 KB copy under the intro video's decoder. Cause (findings 27): the copies grew the image past a bl's
+  128 MB reach, so the exception entry's `bl svcReturnFromException` went through a linker veneer that sets x16, and
+  every resumed fault came back with x16 clobbered (memcpy's block counter). Fixed in the SDK with direct `svc`
+  instructions; tools/check_exc_veneers.py now runs after every Switch build. Run5's package is not to be used.
+- The PC verify's memcpy differences (verify_bulk2/3) were not a race, as first written: guest physical memory ran out
+  (no toml, record heap 64 MiB, findings 2) and a texture went to guest 0x60004, inside the store cards. The port's
+  default is now 16 MiB on every platform; the guard names a difference in the cards.
+- Next: PC build 55, verify_bulk4 (0 differences expected), Switch build 31 (no codegen or post_codegen), the veneer
+  check, an emulator run, then console package run6. The PGO training build waits until then.

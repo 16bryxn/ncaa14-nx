@@ -38,4 +38,9 @@ if not "%GUARD_FORMS%"=="" findstr /x /i /c:"SASRT_HOT_GUARD_FORMS:BOOL=%GUARD_F
 if not "%BANJO_RECONFIGURE%"=="" (
   cmake %BANJO_RECONFIGURE% "%BUILD_DIR%" || exit /b 1
 )
-cmake --build "%BUILD_DIR%" -j %JOBS% %*
+cmake --build "%BUILD_DIR%" -j %JOBS% %* || exit /b 1
+rem ncaa14-nx (2026-12-09, console run5): the fault/resume assembly must not branch to far symbols (a linker veneer
+rem clobbers x16, which svcReturnFromException hands back to the resumed code). tools\check_exc_veneers.py.
+if exist "%BUILD_DIR%\renut" (
+  C:\Python314\python.exe "%ROOT%\tools\check_exc_veneers.py" "%BUILD_DIR%\renut" C:\devkitPro\devkitA64\bin\aarch64-none-elf-objdump.exe || exit /b 1
+)

@@ -37,8 +37,10 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 2. Renut's record heap is too big for NCAA: guest physical memory runs out in game
 
-- **Tag:** RENUT (the default), NCAA-ONLY (the value). **Status:** open. The fix is a command-line value; it is not yet
-  the port's default.
+- **Tag:** RENUT (the default), NCAA-ONLY (the value). **Status:** fixed in the port's default (2026-12-09): the cvar's
+  default is 16 in app/src/renut_engine/gpu/guest/guest_records.cpp, as ncaa14_switch_defaults.toml already had for the
+  Switch. Until then every PC run without a toml or the key ran out (menu2, rv1, verify_bulk2/3); in verify_bulk2/3 a
+  texture whose allocation failed was then written to guest 0x60004, inside the store cards (finding 26).
 - **What:** Renut keeps its records in a guest-physical o1heap of `renut_record_heap_mb` (default 64 MiB). NCAA uses
   nearly all of its physical memory itself, so 64 MiB leaves too little for the game's own D3D allocations.
 - **Symptom:** after the menus, `PhysicalHeap::Alloc unable to alloc physical memory in parent heap` /
@@ -663,9 +665,8 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - sub_8245AEE0 (vector maths, 80 bytes out): one float stored with the other sign bit (FF.. for 7F..), as a NaN's
     sign: the guard takes that as the same in registers, not in memory. Left out of the list (pixel-identical first).
   - sub_82FF6A00 (memcpy, the hottest function; 202,968 bytes): one byte at +66,987 differs (99 for 00) after 6.9
-    million equal calls; the first 66,986 bytes equal, no vector or stack rewrite in it. Read as a race (another
-    thread writing the source during the copy, which the guard's three passes do not rule out for a long copy); kept,
-    to be checked again in the next verify run.
+    million equal calls; the first 66,986 bytes equal, no vector or stack rewrite in it. First read here as a race;
+    **wrong**, see verify_bulk3 below: the destination is in the store cards, after a failed physical allocation.
 - **post_codegen_7 (19:11-20:03), the fixed rewrite:** 4,435 copies in 36 shards (3 left out), 2,477 vector copies
   as bytes (2,484 before: the 7 spans a write now ends, of 8; the eighth's copy, sub_8245AEE0, is out of the list),
   hot_layout 300 of 300. A scan of every copy for a raw store after a write of its register in the same span: none.
@@ -676,8 +677,14 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 - **verify_bulk3 (PC build 54, 900 s into play):** 3,664 of 4,435 copies reached, 648 million calls compared, 1
   difference: sub_82B736F0 with the same inputs as verify_bulk2's sub_82FF6A00 (to 0x60004 from 0xBE85BBE0, about
   200 KB; the first difference at +66,667, last time +66,987). Two different functions on the same copy at the same
-  depth: the source (physical memory) is being written while it is copied, a race that the copy does not cause.
-  None of the raw-rewrite copies, and no other difference; the usual errors only (as verify_bulk2). The copies pass.
+  depth. **Corrected (2026-12-09 night): not a race, and not "the copies pass".** Both runs had no toml, so Renut's
+  record heap took its default 64 MiB and guest physical memory ran out (454 "physical memory not available" in each,
+  the heap "free 0 pages", finding 2). Just before each difference D3D failed a 206,640 / 202,968-byte allocation,
+  AllocPhysical returned 0 and the game copied the texture to 0 + 0x60004. Guest bytes 0-0xFFFFF are the store cards
+  (page P's card at guest P), so every thread's card marks (zero bytes) land in the copy while the guard compares it:
+  verify_bulk3's original=0x00 is such a card clear. The copy is not at fault; the exhausted heap and the null-based
+  write are real bugs (finding 2, now fixed in the port's default). The guard now says so when a differing byte is
+  in the cards. These runs did not see the run5 crash (finding 27): that was the Switch's exception return.
 - **The simulation's system calls (run 4's reports 4-7, 42,710 "NCAA sim" samples; not in the copies batch):** 13.6 %
   of its samples, in four kinds:
   - svcSleepThread 7.7 %: the job spin-wait's yields (sched_yield <- rex::thread::MaybeYield <- sub_82A21FC0 <-
@@ -706,3 +713,31 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     another thread for a whole time slice, or where the worker it waits for shares its core. The simulation's own
     code (80 % of its samples) stays the main cost.
   - Still to read at run time: whether the job-running flag and the long-wait function are in use in NCAA.
+
+## 27. A linker veneer in the Switch exception return clobbered x16: run5 crashed after the EA SPORTS video
+
+- **Tag:** SDK (sdk/src/core/exception_handler_switch.cpp: any port whose image grows past 128 MB). **Status:** fixed,
+  build 31 to verify; tools/check_exc_veneers.py checks every Switch link (tools/build_switch.bat).
+- **What:** the exception entry ended with `bl svcReturnFromException`. ReturnFromException takes x0-x8, lr, sp, pc and
+  pstate from the exception frame but x9-x28 from the registers live at the svc. Build 30's machine copies grew the
+  image so that libnx's svc stubs (0x865a16c) were beyond a bl's reach from the entry (0x55f718); the linker routed the
+  call through `__svcReturnFromException_veneer` (`adrp x16; add x16; br x16`), so every resumed fault (a watched-page
+  read emulated through the shadow, a lazily committed physical page) returned with x16 = the stub's address. Run 4's
+  image was small enough for a direct bl; the emulator did not show it.
+- **Symptom:** console run5, both launches: after the EA SPORTS logo, a fault in sub_82B736F0 (memcpy's copy) at
+  `ldr w8,[x1,w25,uxtw]`, guest 0xBFE00000 ("Unhandled guest physical read fault ... region BFE00000+1F0000"), for a
+  40 KB memcpy(0xE57F5000, 0xBF564094, 0x9FD8) under the intro video's decoder (sub_836BF558 <- sub_8369F978).
+- **Found / verified:** x16 is that copy's 128-byte block counter. The dumps' x16 (image+0x8648DF0 / +0x8648DEE)
+  are 0x865a16c minus 70,524 / 70,526 decrements: x16 was set to the stub's address once by a resume, then counted down
+  9 MB past the 40 KB copy until the source left mapped memory. objdump of build 30: `55fa6c: bl 7f01af0
+  <__svcReturnFromException_veneer>`; run 4's: `22524c: bl 773f0ac <svcReturnFromException>`. svcGetInfo (x9-x21
+  saved around it) and svcBreak (never returns) had veneers too, harmless there.
+- **Fix:** the entry issues `svc 0x28` / `svc 0x29` / `svc 0x26` itself; nothing on the fault/resume path branches to
+  a far symbol. check_exc_veneers.py fails the build when __libnx_exception_entry or RexResumeFromException branch out
+  of themselves, or RexExceptionReturnEntry to anything but __libnx_exception_handler (it flags run4's and run5's ELFs).
+  The other hand-written assembly (fiber_switch.cpp's swap and entry, resume_ctx.h) keeps no value in x16/x17 across a
+  branch. Not a copy-tool error: the copies only made the image big enough.
+- **Lesson (the user's):** treat every difference the copy verify finds as a real bug until proven otherwise. The
+  memcpy difference was first written off as a race (finding 26); it was not this crash, but it was a real bug too
+  (finding 2's exhausted heap). Find the cause, look for the same mistake elsewhere, fix the tool, and re-verify before
+  the next console package.

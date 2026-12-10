@@ -204,7 +204,9 @@ __asm__(".text\n"
         "    mov  x1, #8\n"
         "    mov  w2, wzr\n"
         "    mov  x3, #0\n"
-        "    bl   svcGetInfo\n"
+        /* svcGetInfo inline (no bl: see .Lrex_exc_end) - w0 = result, x1 = the value */
+        "    svc  0x29\n"
+        "    str  x1, [sp]\n"
         "    mov  w6, w0\n"
         "    ldr  x7, [sp], #16\n"
         "    ldp  x0,  x1,  [sp], #16\n"
@@ -406,7 +408,17 @@ __asm__(".text\n"
         ".Lrex_exc_abort:\n"
         "    mov  w0, #0xf801\n"
         ".Lrex_exc_end:\n"
-        "    bl   svcReturnFromException\n"
+        /*
+         * svcReturnFromException inline, never a bl to libnx's stub. The kernel takes x0-x8, lr,
+         * sp, pc and pstate from the frame but x9-x28 from the live registers at this svc, so a
+         * resume returns with whatever x16/x17 hold here. Once the image grew past 128 MB (the
+         * machine copies, build 30) the linker sent `bl svcReturnFromException` through a veneer
+         * (adrp x16 / add x16 / br x16): every resumed fault came back with x16 = the stub's
+         * address, and the memcpy whose block counter was in x16 copied ~9 MB past its 40 KB and
+         * hit unmapped guest memory (console run5, after the EA SPORTS video). Nothing on this
+         * path may branch to a far symbol: tools/check_exc_veneers.py checks the linked ELF.
+         */
+        "    svc  0x28\n"
         "    b    .\n"
         ".size __libnx_exception_entry, .-__libnx_exception_entry\n"
         "\n"
@@ -417,7 +429,7 @@ __asm__(".text\n"
         "    mov  w0, wzr\n"
         "    mov  x1, #0\n"
         "    mov  x2, #0\n"
-        "    bl   svcBreak\n"
+        "    svc  0x26\n"
         "    b    .\n"
         ".size RexExceptionReturnEntry, .-RexExceptionReturnEntry\n");
 
