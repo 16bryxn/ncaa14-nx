@@ -779,7 +779,14 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 - **Bisect (2026-12-10, nx41 on):** the scratchpad's bisect_start.py runs build 33 with only half of the candidates
   on (each other copy off by its key). It sends START on each title capture and A on the attract video. A step is bad
   if six title captures go by with no main menu (compared by the menu's fixed bottom bar), good if a menu appears.
-  Log: out/bisect_start.log.
+  Log: out/bisect_start.log. nx41-nx49 narrowed 4,438 copies to 9: 82DF1B88, 82E07570, 82460A38, 82C34C20,
+  82A24450, 82468D00, 82BE0A68, 83B80318, 83B9ED30.
+- **The bug needs minutes of uptime:** with every copy on, START from the end of the boot's loading screen (nx56,
+  about 83 s) reached the main menu at 100 s. So did START on the title after skipping the first attract video with
+  A (nx57, the title at 128 s, the menu at 141 s). The failing runs press START on the title at about 230-390 s (the
+  second natural title near 290 s, or after skipping back with A). So the copies break START only after something
+  builds up over time (the attract loop, a counter, a timer), not from boot. Steps nx51-nx55 used the early START
+  and are void. The bisect went back to the 9 copies with the original timing (nx58 on).
 - Ryujinx gives the NRO no log folder, so the stall watchdog's on-demand dump (stall_dump) is off there; the CPU
   sampler records no stacks in the emulator.
 
