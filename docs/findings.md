@@ -621,3 +621,76 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   loop6/aff1):** the 30 Hz loop 25.7-30.1 ticks a second (mostly 29.6-30.1; 0.86-1.00x) where loop6 (uncapped, one
   core) had 20-29 (0.65-0.79x). The cap gives the main loop's spare frames to the simulation. Console test next
   (`frame_cap = "30"`, a toml key: no build); a presentation setting, so it is the user's decision for release.
+- **Console run 4 (2026-12-09, Switch build 29, 1785 MHz handheld; out/console_runs/run4):**
+  - Launch 1 (`frame_cap = "30"`, night): 28-30 fps in play, the 30 Hz loop 16.7-27.7 ticks a second (mean about
+    21: 0.70x; run 3 at 1785: 0.58x). The user: slow motion reduced a lot but still there, about 75 %; menus less
+    responsive at 30 than at 60.
+  - With the cap the simulation's thread ("NCAA sim", now named) is CPU-bound in its own code: 88 % of its samples
+    running, 86 % of those outside system calls; its job spin-waits (sub_82488530 -> sub_82A21FC0) about 6 % of its
+    time; asleep ahead of its tick 0.9 s in 30 s. 80 % of its samples are game code, 4.7 % the register save /
+    restore helpers, and flat: the top 200 functions 51 %, the top 500 73 % (the main loop's: 78 % and 93 %).
+    About 32 ms of CPU a tick against the 33.3 ms period: it needs its code about a quarter faster.
+  - Launch 2 (the cap plus "NCAA sim" at 0x2E on cores 2-3): boot 1 froze at the title's START, boot 2 in the day
+    game's opening; boot 3 played (0.75-0.95x, mean about 0.86x). Boot 2's last report: the simulation's thread 83 %
+    of its samples in sched_yield from sub_82A21FC0 <- sub_82488530 <- sub_8355EFC0 (a wait for a job's counter),
+    its 30 Hz loop at 0 ticks while the render loop kept 30 frames. **A priority inversion:** the spin-wait yields
+    (sched_yield gives the core only to threads of its own priority) and the job it waits for sits with a worker at
+    0x3B behind it on cores 2-3 (cores 0-1 held by the main loop and the render thread). Raising the simulation above
+    its workers is unsafe; not used again.
+  - The cap in play only: `ncaa14_play_frame_cap` (build 30; default 0): the cap while the 30 Hz loop runs at 30 Hz,
+    none in the menus (60 Hz there).
+- **Next, the simulation's code (2026-12-09):** this port had no machine copies (app/src/cpu/hot/localized_bulk.txt
+  empty). The bulk list from runs 3 and 4 (out/hot_profiles: banjo_profiler.log play reports converted to the SDK
+  sampler's form by banjo2rex.py; tools/switch_hot_bulk.py's default rules): 4,439 functions (1,885 small and 461 tiny
+  leaves left out); BANJO_HOT_SHARD_COUNT 12 -> 36 (about 1.7 GB a compile at -j4); app/config/hot_functions.txt the
+  300 hottest (hot_layout). post_codegen in full; then the PC verify run (the copies against the originals) and the
+  Switch build (copies in place). post_codegen_6: 4,436 copies in 36 shards, 3 left out (switch bodies the tool does
+  not know). [TOOLING] `switch-cpu-profile.py --hot-list` writes bare addresses (82BBCF00) and hot_layout.py matches
+  the definitions' names (sub_82BBCF00), so its first run declared 0 of the 300 hot. The list now carries the sub_
+  prefix; hot_layout.py run again on its own: 300 declared.
+- **PC build 52, the verify runs (copies hooked, every call guarded):** verify_bulk1 (400 s) never left the loading
+  screen (the guard makes the game far slower): 1,916 copies reached, 0 differences. verify_bulk2 (900 s, A every 15
+  s, into play): 3,661 of 4,436 reached, 647 million calls compared, **3 differences**, each repeated over the guard's
+  3 passes, each copy switched off:
+  - sub_82A82A58 (a float to a float16 through a stack vector, then its 2 bytes stored): the copy wrote 00 00 for 1.0
+    (3C 00). [BASE-TOOL] tools/ssasr_native_gen.py's raw rewrite (an lvx and a later stvx of the same register
+    copied as bytes, run on every copy by ssasr_copy_rewrites.py) ends a span at a write of the register, but knew the
+    element views u8 / u32 / f32 / u16 (stores) only: a vpkd3d128's `v.u16[n] =` and a vctsxs's
+    `store((m128i*)v.s32, ...)` did not end it, and the stvx stored the loaded bytes. 8 spans in 5 copies:
+    sub_8246B6C8 and sub_83231880 (the 3rd and 2nd hottest), sub_82506AF0, sub_82A82A58, sub_833224C0. Fixed:
+    every view (u8 s8 u16 s16 u32 s32 u64 s64 f32 f64) ends a span. None of these copies ever reached the console
+    (build 29 had none).
+  - sub_8245AEE0 (vector maths, 80 bytes out): one float stored with the other sign bit (FF.. for 7F..), as a NaN's
+    sign: the guard takes that as the same in registers, not in memory. Left out of the list (pixel-identical first).
+  - sub_82FF6A00 (memcpy, the hottest function; 202,968 bytes): one byte at +66,987 differs (99 for 00) after 6.9
+    million equal calls; the first 66,986 bytes equal, no vector or stack rewrite in it. Read as a race (another
+    thread writing the source during the copy, which the guard's three passes do not rule out for a long copy); kept,
+    to be checked again in the next verify run.
+- **The simulation's system calls (run 4's reports 4-7, 42,710 "NCAA sim" samples; not in the copies batch):** 13.6 %
+  of its samples, in four kinds:
+  - svcSleepThread 7.7 %: the job spin-wait's yields (sched_yield <- rex::thread::MaybeYield <- sub_82A21FC0 <-
+    sub_82488530, from sub_8355EFC0, sub_83BBD188, sub_830D46D8 and sub_830F2B38; about 45 % of the system-call
+    samples, 6 % of the thread), and the loop timer's sleep ahead of a tick (KeDelayExecutionThread <- sub_83080C80 <-
+    sub_82AB01D8; 27-40 % of the system-call samples in three of the four reports; idle, mostly in the menus).
+  - svcArbitrateUnlock / svcSignalProcessWideKey 5.0 %: the simulation waking other threads (mutex releases with
+    waiters, condition signals: its hand-over of jobs to the workers).
+  - Event waits (NtWaitForSingleObjectEx <- sub_824B9FB0 <- sub_82B6E310 <- sub_82A235E0) about 1 %.
+  - svcCancelSynchronization 0.6 %, svcWaitForAddress 0.3 %.
+- **The spin-wait itself:** sub_82488530(waiter, 0, 0, -1) loops while the high word of the 64-bit word at
+  [waiter+4] equals [waiter+8] (a generation saved when the wait began); each pass calls sub_82A21FC0 with no
+  predicate and no sleep, whose `or r31,r31,r31` (the Xenon's low-priority hint) the codegen's spin_hint_yield makes
+  rex_spin_hint -> MaybeYield (16 sched_yield calls within 20 us each, then 100 us sleeps: switch_yield_backoff).
+  A completed job adds 1 to that high word in sub_82A23798 (ldarx / stdcx. on [r3], tail call to sub_82A23300).
+  The same loop runs jobs itself while it waits when byte [[waiter+4]+16]+4000 is set (sub_82A23410 /
+  sub_82A25220), and after a long wait calls the function at 83E9058C, if there is one.
+- **Can it block instead?** Yes, without changing what the game computes: a hook on sub_82A23798 that wakes the
+  address after the original's store, and a hook on sub_82488530 that, when the wait has no predicate and does not
+  run jobs itself, sleeps on the word (svcWaitForAddress, with a short timeout as a safety net for a writer the hook
+  does not cover) until the high word moves, then calls the original (which then finds the condition met). A blocked
+  thread holds no core, so this cannot cause run 4's priority inversion. Not done yet:
+  - Both functions are in the copies list. A hook keeps a function out of the copies only when post_codegen sees it,
+    so this needs the next post_codegen (to batch with PGO's).
+  - The gain is bounded by the yield's share, about 6 % of the thread. It helps only where a yield gives the core to
+    another thread for a whole time slice, or where the worker it waits for shares its core. The simulation's own
+    code (80 % of its samples) stays the main cost.
+  - Still to read at run time: whether the job-running flag and the long-wait function are in use in NCAA.

@@ -110,6 +110,7 @@ void NcaaPlaceSwapThread() {
 }  // namespace
 #endif
 void renutFrameLimit();  // katamari_keys.cpp: the player's frame_cap
+void NcaaPlayFrameCap();  // banjo_renut_tuning.cpp: ncaa14_play_frame_cap (the cap in play only)
 void renutSetPresentationInterval(uint32_t interval);  // katamari_keys.cpp (pgr3-nx): frame_cap "Game"
 extern std::atomic<uint64_t> g_banjo_game_frames;  // katamari_keys.cpp: game frames swapped (D3DDevice_Swap_hook)
 
@@ -1233,6 +1234,7 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
     native::RewindRing(native::DeviceAt(device_va));
     native::ResetAllState(native::DeviceAt(device_va));
   }
+  NcaaPlayFrameCap();  // ncaa14-nx (2026-12-09): ncaa14_play_frame_cap sets the live cap from the game's state
   renutFrameLimit();  // katamari-nx: the player's frame_cap; the game's frames end here (it never calls Present)
 }
 

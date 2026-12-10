@@ -98,6 +98,41 @@ void NcaaLoopReport(double since) {
 }
 }  // namespace
 
+// ncaa14-nx (2026-12-09, console run 4; docs/findings.md 26): a frame cap for play only. The 30 fps cap leaves the
+// main loop's spare time to the simulation (the 30 Hz loop, 83E48438, whose ticks are game time), but the user found
+// the menus less responsive at 30. The game runs that loop at 60 Hz in its menus and at 30 in play (its +52), so this
+// cap is on while it reads under 45 Hz and off otherwise. 0 (the default): nothing changes; frame_cap rules as before.
+// Set, it owns the cap (renutFrameLimit's live value, as the game menu's choice): frame_cap is then not read.
+REXCVAR_DEFINE_INT32(ncaa14_play_frame_cap, 0, "NCAA14",
+                     "Frames a second while NCAA's 30 Hz simulation loop runs at 30 Hz (play), uncapped in the menus "
+                     "(where the game runs that loop at 60): the main loop's spare time goes to the simulation, whose "
+                     "ticks are game time. 0: off (frame_cap as set)")
+    .range(0, 60)
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+
+void BlurSetFrameCapLive(int fps);  // port_keys.cpp: the live cap (0 = off)
+
+// Called by D3DDevice_Swap_hook before renutFrameLimit, once a frame (the swapping thread).
+void NcaaPlayFrameCap() {
+  static const int cap = REXCVAR_GET(ncaa14_play_frame_cap);
+  if (cap <= 0)
+    return;
+  static int state = -1, changes = 0;
+  const uint8_t *g = renut::gpu::GuestPtr<const uint8_t>(0x83E48438);
+  auto be32 = [](const uint8_t *p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]); };
+  const uint32_t obj = g ? be32(g) : 0;
+  const uint8_t *o = obj ? renut::gpu::GuestPtr<const uint8_t>(obj) : nullptr;
+  const float hz = o ? std::bit_cast<float>(be32(o + 52)) : 0.0f;
+  const int play = hz > 1.0f && hz < 45.0f ? 1 : 0;
+  if (play == state)
+    return;
+  state = play;
+  BlurSetFrameCapLive(play ? cap : 0);
+  if (++changes <= 32)
+    REXLOG_INFO("[ncaa14] ncaa14_play_frame_cap: the 30 Hz loop at {:.0f} Hz: {} (change {})", double(hz),
+                play ? fmt::format("capped at {} fps", cap) : std::string("uncapped"), changes);
+}
+
 #include "cpu/banjo_enhancements.h"
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-08)
 

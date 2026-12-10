@@ -63,10 +63,19 @@ def body_of(fn, report=False):
     return body, lines
 
 
+# ncaa14-nx (2026-12-09): every element view of a PPCVRegister. The element writes knew u8 / u32 / f32 only, so a
+# vpkd3d128 (float16 pack: `l_v63.u16[3] = ...`) between an lvx and an stvx of the same register did not end the raw
+# copy, and the stvx stored the loaded bytes, not the packed ones (sub_82A82A58: a float's half written as 00 00 for
+# 3C 00; the PC guard, verify_bulk2), and a vctsxs (`simde_mm_store_si128((simde__m128i*)l_v63.s32, ...)`) the same
+# (sub_8246B6C8: the floats stored for their integers; 46 such spans in 38 of run 3/4's 4,436 bulk copies).
+VEC_VIEWS = r'(?:u8|s8|u16|s16|u32|s32|u64|s64|f32|f64)'
+
+
 def writes_vector(line, v):
-    return re.search(r'simde_mm_store_(?:si128|ps)\((?:\(simde__m128i\*\))?' + re.escape(v) + r'\.(?:u8|u32|f32|u16), ', line) \
+    return re.search(r'simde_mm_store_(?:si128|ps|pd)\((?:\(simde__m128i\*\)|\(simde__m128d?\*\)|\(float\*\)|\(double\*\))?'
+                     + re.escape(v) + r'\.' + VEC_VIEWS + r', ', line) \
         is not None or re.search(r'\b' + re.escape(v) + r' = ', line) is not None or \
-        re.search(r'\b' + re.escape(v) + r'\.(?:u8|u32|f32)\[', line) is not None and '=' in line.split(v)[1][:20]
+        re.search(r'\b' + re.escape(v) + r'\.' + VEC_VIEWS + r'\[', line) is not None and '=' in line.split(v)[1][:20]
 
 
 SPLAT = re.compile(r'^(\s*)simde_mm_store_si128\(\(simde__m128i\*\)(\w+)\.u32, simde_mm_set1_epi32\(int\(((?:0x)?[0-9A-Fa-f]+)\)\)\);(.*)$')
