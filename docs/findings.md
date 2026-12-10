@@ -666,6 +666,18 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     million equal calls; the first 66,986 bytes equal, no vector or stack rewrite in it. Read as a race (another
     thread writing the source during the copy, which the guard's three passes do not rule out for a long copy); kept,
     to be checked again in the next verify run.
+- **post_codegen_7 (19:11-20:03), the fixed rewrite:** 4,435 copies in 36 shards (3 left out), 2,477 vector copies
+  as bytes (2,484 before: the 7 spans a write now ends, of 8; the eighth's copy, sub_8245AEE0, is out of the list),
+  hot_layout 300 of 300. A scan of every copy for a raw store after a write of its register in the same span: none.
+  [TOOLING] PC build 53 stopped at once: clang's precompiled header had recorded renut_pch.h with an older time than
+  the file's (18:02 against 18:04:44, a write around build 52's start, most likely the hand-run hot_layout.py), and
+  ninja does not rebuild a .pch for that. The fix: delete app/out/pc/CMakeFiles/renut_recomp.dir/cmake_pch.hxx.pch
+  (build 54). Run a post_codegen step by hand only before a build starts, never while one runs.
+- **verify_bulk3 (PC build 54, 900 s into play):** 3,664 of 4,435 copies reached, 648 million calls compared, 1
+  difference: sub_82B736F0 with the same inputs as verify_bulk2's sub_82FF6A00 (to 0x60004 from 0xBE85BBE0, about
+  200 KB; the first difference at +66,667, last time +66,987). Two different functions on the same copy at the same
+  depth: the source (physical memory) is being written while it is copied, a race that the copy does not cause.
+  None of the raw-rewrite copies, and no other difference; the usual errors only (as verify_bulk2). The copies pass.
 - **The simulation's system calls (run 4's reports 4-7, 42,710 "NCAA sim" samples; not in the copies batch):** 13.6 %
   of its samples, in four kinds:
   - svcSleepThread 7.7 %: the job spin-wait's yields (sched_yield <- rex::thread::MaybeYield <- sub_82A21FC0 <-
