@@ -861,3 +861,16 @@ data), which the PC Renut build compiles.
 - Main menu layout (nx51): PLAY NOW (selected at start), ULTIMATE TEAM; DYNASTY, 2013 SEASON, XBOX LIVE, MY NCAA
   LEGACY; ROAD TO GLORY, TEAM MANAGEMENT, SETTINGS, EA SPORTS EXTRAS.
 
+- Ship rule applied (2026-12-10, findings 29, 30): tools/copy_ship_rules.py with the PC routes pc1 and pc3 measuring and
+  the Switch guard runs checking. 948 copies ship (26.6 % of the console profiles' guest-code samples); 3,481 marked
+  off unverified plus the 9 finding-28 suspects. 16 copies had guard differences on the PC (15 one lane byte
+  0x7f/0xff, likely a NaN's sign; sub_83BA01A0 a real v2 difference).
+- PC routes (scratch pc_route.py NAME SECONDS manual, steered through out/pc_live_input.txt with pcsend.sh). Dynasty
+  offline: DYNASTY tile, "Continue To View Offline Dynasty Files Only" (DOWN, A), NEW DYNASTY (RIGHT, A), CREATE NEW
+  COACH (A), OFFLINE DYNASTY (A), the coach screen (START), BEGIN DYNASTY (A), Alabama head coach (A), sign (A).
+  Hub: SET UP RECRUITING BOARD, ..., START SEASON (6th). Advance week: DOWN x3 on the week hub, RIGHT on the timeline
+  for more weeks.
+- The PC game crashes in play: pc1 and pc3 (copies on) in sub_82BE7040 / sub_82BD3888 (an allocator object cleared),
+  pc2 (bulk copies off) in sub_82B2C928 (a null member, a virtual call to 0). Finding 30. Map a host crash offset with
+  C:/devkitPro/msys2/clang64/bin/llvm-symbolizer.exe --obj=app/out/pc/renut.exe --relative-address 0xOFFSET (the
+  offset from the Windows Application log's APPCRASH event).

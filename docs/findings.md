@@ -828,7 +828,8 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
 
 ## 29. Copies ship only if verified: what the guard can see (rule of 2026-12-10)
 
-- **Tag:** TOOLING (the copy list). **Status:** rule set; rules 2 and 3 to be measured.
+- **Tag:** TOOLING (the copy list). **Status:** applied (2026-12-10, at level `all`): 948 copies ship, 26.6 % of
+  the guest-code samples; see the result below and finding 30.
 - **Rule (the user's, after finding 28):** a copy ships only if it was verified. (1) Leave out every copy that makes
   system or import calls (the guard cannot check past them). (2) Leave out the copies the verify route never reached,
   or extend the route (menus, Dynasty, Road to Glory, saves). (3) Where possible, run the guard on the Switch build
@@ -861,4 +862,54 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   shows each class's count, share and measured pass, and each level's result.
 - **Rule 3:** tools/build_switch_guard.bat builds app/out/switch-guard (guard forms ON, copies hooked; no codegen
   rerun). In the emulator the dense guard is slow, but it compares GCC's code.
+- **Result (2026-12-10).** Measuring: the PC routes pc1 (Play Now: Skills Trainer, then an Exhibition with plays
+  simmed) and pc3 (Dynasty: a new coach, recruiting board, depth chart, advance to week 3 with games simmed, then a
+  Dynasty game). Both ran with the guard on 4000 calls of each thread, then 1 in 16. Checking: the Switch guard runs
+  swg1-swg3 (3,503 copies reached, 10.3 million calls compared, 0 differences; out/switch_guard_source.txt). The user's
+  decision: the PC measures and the Switch checks.
 
+  | level | ships | share |
+  |---|---|---|
+  | whole (no real call) | 838 | 25.6 % |
+  | indirect | 851 | 25.8 % |
+  | sys | 927 | 26.5 % |
+  | all (used) | 948 | 26.6 % |
+
+  Excluded copies the PC routes did compare whole on every call, never stopping at a call: 13 of class other, 76
+  indirect, 21 sys. Why the other copies fail, by share of the samples: 53 % stopped at a call or an atomic on some
+  of their calls (1,403 indirect, 204 other, 480 none at atomics, 387 sys under 100 whole; another 513 with 100 or
+  more whole calls but some stops). 10.6 % were never reached (444). 0.4 % were reached under 100 times (45). 1.1 %
+  had a guard difference (16 copies, finding 30). More routes can add at most the 11 % never or seldom reached. The
+  53 % needs a guard that compares past calls and atomics (a continuation of both forms after the call), which does
+  not exist yet. app/src/cpu/hot/localized_bulk.txt: 3,481 copies marked "off unverified", plus the 9 finding-28
+  suspects; 948 on.
+
+## 30. PC verify routes: 16 guard differences, and the game crashes in play with or without the bulk copies
+
+- **Tag:** NCAA-ONLY (the copies), open. **Status:** the 16 copies fail the ship rule (finding 29) and are off; the
+  crashes are open.
+- **Guard differences (pc1, pc3; each turned its copy off for the rest of the run):**
+  - sub_83BA01A0: register v2 differs after 4 compared calls (copy 0x39b190b3, original 0x39b5148c). A real
+    numeric difference, cause not found; the copy holds 28 inlined callees.
+  - 15 copies: one byte at a lane's top (+12 of a 16-byte range, +44, +60, +188), 0x7f against 0xff, three passes in
+    a row. 830D3BC0, 83B8F480, 83B96180, 83B963F8, 83B96610, 83B97D78, 83B99D80, 83BA0598, 83BDD730, 83BDF6C8,
+    83BE01D8, 83BE05C0, 83BE1508, 83BE34A0, 83C18D48. Most likely a stored NaN that differs only in its sign: the
+    guard already treats that as equal in registers (banjo_cpu_verify_nan_sign: the sign of a NaN an operation makes
+    is the compiler's choice), but compares memory byte for byte. Not proven (the full lane was not logged), so the
+    copies stay off.
+- **Crashes in play on the PC (all three runs that reached a game):**
+  - pc1 (bulk copies on, 06:24): `[bad call] target 00000E40 lr 82BD3970`. In sub_82BD3888 (a 16-byte allocator,
+    a bulk copy), called by sub_82BE7040 with r3 = [this+12] = 0.
+  - pc2 (`--banjo_cpu_native_bulk=false`, no guard, 06:37, an Exhibition at the play call): `[bad call] target
+    00000000 lr 82B2C970`. In sub_82B2C928 the member [r4+624] is 0, so the object is 0x10, its vtable word 0, and
+    the virtual call at +36 goes to 0. No bulk copy is involved.
+  - pc3 (bulk copies on, 07:02, a Dynasty game just after kickoff): a host access violation (c0000005) in renut.exe
+    at +0x5a8d44 = sub_82BE7040 (renut_recomp.7.cpp:13159), in its stores to the block sub_82BD3888 returned. The
+    same pair as pc1. The guard compared 48,011 calls of sub_82BD3888 in pc3 with no difference.
+  - So the PC game crashes in play even with the bulk copies off (pc2). pc1 and pc3 have the same object with its
+    allocator pointer cleared, which looks like the object-lifetime races of finding 21 (a cleared pointer used by
+    another thread) rather than a wrong copy. The dense guard also slows the threads a great deal, which changes the
+    timing. sub_82BD3888 does not ship anyway (sys class: it stopped at RtlLeaveCriticalSection under a callee).
+    Build 50's 7 PC runs played without a crash, so something since then makes it more likely, or the routes differ
+    (these routes press A into plays). Next: a PC run of the shipping set (948 copies) in play, and one with the
+    copies off, on the same route.
