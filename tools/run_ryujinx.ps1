@@ -5,7 +5,7 @@
 # renut-ultimate (2026-11-07): its own data folder (ryu-data\renut-ultimate, made from katamari-nx's), and the NRO of
 # app\out\<-Build> copied to its SD at each run (katamari-nx's folder and NRO are left alone).
 param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$MinCommitGB = 8, [string]$Build = "switch",
-      [switch]$Stock)
+      [switch]$Stock, [switch]$Visible)
 $root = Split-Path -Parent $PSScriptRoot
 # ncaa14-nx (2026-12-08): the patched Ryubing (D:\devtools\ryubing-nx, branch nx-ports; docs/findings.md TOOLING
 # entries), framework-dependent on its own SDK. -Stock: the stock Ryubing 1.4.0 (which cannot start the runtime,
@@ -67,7 +67,9 @@ foreach ($f in $rexLogs) { $p0 = Join-Path $swRoot $f; if (Test-Path $p0) { Remo
 # katamari-nx (2026-10-31): the run's own start time ($p.StartTime filtered nothing: every run copied every capture
 # the SD had ever kept, ~800 MB a run, 19 GB in out/emu_runs).
 $started = Get-Date
-$p = Start-Process -FilePath $ryu -ArgumentList @("-r", "`"$data`"", "`"$nro`"") -PassThru -WindowStyle Minimized `
+# ncaa14-nx (2026-12-10): -Visible opens the window normally, for a run the user drives with a controller.
+$winStyle = if ($Visible) { "Normal" } else { "Minimized" }
+$p = Start-Process -FilePath $ryu -ArgumentList @("-r", "`"$data`"", "`"$nro`"") -PassThru -WindowStyle $winStyle `
      -RedirectStandardOutput (Join-Path $out "ryujinx_stdout.txt") -RedirectStandardError (Join-Path $out "ryujinx_stderr.txt")
 Write-Output ("started Ryujinx pid {0} (free commit {1:N1} GB)" -f $p.Id, $freeCommit)
 $deadline = (Get-Date).AddSeconds($Seconds)

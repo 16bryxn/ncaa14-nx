@@ -801,6 +801,14 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - Early START (from the end of the loading screen, or on the title after the first attract video) always worked,
     even with every copy on (nx56, nx57).
   - The trigger is the title after a few minutes: about 230-390 s.
+- **The Switch guard build (app/out/switch-guard, 2026-12-10):**
+  - **swg1** (the dense guard: the first 4,000 calls of each thread, then 1 in 64) loaded until about 390 s, and its
+    first title (about 404 s) ignored START for 8 minutes. The guard compared 5.26 million calls over 1,757 copies
+    and found 0 differences (13 that did not repeat). So the bug is invisible to the guard, and the trigger looks like
+    uptime rather than the attract loop (that title came straight after loading).
+  - **swg2, scripted** (the first 200 calls, then 1 in 64): loading ended at 156 s, and START from then on reached
+    the main menu at 181 s.
+  - **swg2, the user's run**: driven with a controller, no input script.
 - **Not done (the user's decision):** narrowing the 138 again, and repeat runs to measure the failure rate. Open
   questions:
   - whether a build with no copies at all ever fails late;
