@@ -889,3 +889,25 @@ data), which the PC Renut build compiles.
   user's limit since 09:20). No bad call, no fatal.
 - Console package run6 (out/console_pkg/run6): build 35, run5's toml settings, README with the title-START check (at
   once and after the attract video) and the play routine. Not yet run on the console.
+
+## Console run 6 results, run 7's package (2026-12-10 16:00-19:40)
+
+- Run 6 (out/console_runs/run6, two boots): findings 31. 0.72x at 1785, 0.83x at 1963.5 (the user's "1935"); title
+  START fine both times; the simulation thread at about 55 % of a core in play (rex_profile's thread CPU), so it
+  waits about 20 ms a tick; the copies 8 % faster per tick on the console, 2 % of the whole.
+- Scratch tools (not committed): cmp_r4_r6.py (per-tick cost of the sim thread's functions, run 4 against run 6),
+  syntax_check.py / run_cmd_syntax.py (`ninja -t commands <obj>` plus -fsyntax-only: the switch folder's
+  compile_commands.json has only 42 entries), emu_smoke.py (boot another build folder: `-Build <folder>`).
+- Code (e61626ea): ncaa14_job_wait_block and ncaa14_timer_census (app/src/ncaa14_keys.cpp), the SDK's delay census
+  (RexDelayCensusRead). post_codegen 11 (17:03-17:54), Switch build 36 (17:54-18:07, veneers clean).
+- nx65 (build 36, out/emu_nx65.toml): menu 91 s, play reached, stopped at 97 % memory at 281 s; the job wait never
+  blocks (all of NCAA's play waits run jobs themselves); the game's timer factor is the 360's 49.875 MHz against the
+  port's 50 MHz (0.25 % fast).
+- The PGO training build: app/out/switch-pgo-gen already existed (configured 2026-12-09 21:59: generate, LTO on, in
+  place, 4 LTRANS jobs); 19:14-19:29 counting the link (peak about 57 % memory). nx66 (the training NRO, the menus,
+  364 s): its first stream at 2 minutes (14 MB). [TOOLING] The streams carry the absolute path of pgo-inplace/, so
+  pgo_merge.py's second argument only names where it checks: the test merge wrote 867 .gcda files into the real
+  pgo-inplace/, moved out to the scratchpad (pgo-inplace_emu_test_nx66) so the console's counts merge alone.
+- Console package run7 (out/console_pkg/run7): launch 1 build 36 (md5 04d72faff097b7bac7e88a2ac6ea5579), launch 2
+  the training NRO (TRAINING_NRO, md5 cc8c2474d5d4790c0854b5a81ceff2ec); one toml for both (the placement
+  "NCAA sim=0xC" at 0x3B, the job wait and the census on). Run 8: merge the console's streams, the PGO-use build.

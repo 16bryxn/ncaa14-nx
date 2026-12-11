@@ -971,3 +971,22 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   threads' priority (no inversion); the blocking job wait (`ncaa14_job_wait_block`, app/src/ncaa14_keys.cpp: hooks on
   sub_82488530 and sub_82A23798, the wait only when it is the plain one, svcWaitForAddress on the counter's high word
   with a 1 ms safety timeout, a 10 s report line); PGO training.
+- **post_codegen 11 (17:03-17:54) and Switch build 36 (17:54-18:07):** the five hooks seen (5,008 hooked addresses
+  respected, hook_bypass_check 0 bypassed); the four hooked functions that were bulk entries (sub_82488530,
+  sub_82A23798, sub_82AAFC10, sub_82AB01D8) were off copies, so 946 copies still ship; check_exc_veneers clean.
+  [TOOLING] An earlier `python tools/post_codegen.py --help` ran the real thing (the script takes no options) and a
+  60 s timeout cut it off mid-way; post_codegen 10 was then stopped by me to add the census hooks, and 11 ran in full.
+- **nx65 (Ryujinx, build 36, run 7's toml; 18:08-18:13, stopped at 97 % memory 281 s in, in the game):** the main
+  menu at 91 s, the game loaded, no hang, no bad call. Two results:
+  - **The blocking job wait never applies in NCAA's play:** every job wait in play is in the run-jobs-while-waiting
+    mode (byte 4000 of the job system set: 1,477-10,108 waits per 10 s, 0 of the plain kind), so the hook leaves all
+    of them to the original (0 blocked). In that mode the waiter takes and runs queued jobs itself between yields; a
+    block there would stop it taking new jobs. Finding 26's "up to 6 %" from blocking is not available as built;
+    the key stays on in run 7 only for its count of the console's waits.
+  - **The time base:** the port's guest time base is 50,000,000 Hz and runs at real time (1.0000x over each 10 s),
+    but NCAA's loop timer converts it with its own constant, 20.050125 ns a tick (the double at 0x820E4D38: the
+    360's 49.875 MHz), not KeQueryPerformanceFrequency's 50 MHz, so the game's timers run 0.25 % fast. [BASE-TOOL]
+    Real, but too small and the wrong way to be the slow motion. The close-wait Sleep (0x820E4D30) is 0 ms, so a
+    wait under 2 ms before a tick spins on NtYieldExecution (in the menus about 900 yields a second); Sleep(1) took
+    1.66 ms in Ryujinx. In emulator play the simulation's timer wait ran about 6 times a second, every one "due and
+    ready" with no sleep (the emulator is GPU-bound); the console run decides.
