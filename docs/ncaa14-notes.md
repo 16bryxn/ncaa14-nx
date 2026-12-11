@@ -911,3 +911,28 @@ data), which the PC Renut build compiles.
 - Console package run7 (out/console_pkg/run7): launch 1 build 36 (md5 04d72faff097b7bac7e88a2ac6ea5579), launch 2
   the training NRO (TRAINING_NRO, md5 cc8c2474d5d4790c0854b5a81ceff2ec); one toml for both (the placement
   "NCAA sim=0xC" at 0x3B, the job wait and the census on). Run 8: merge the console's streams, the PGO-use build.
+
+## Console run 7 results, run 8's package (2026-12-10 20:00-)
+
+- Run 7 (out/console_runs/run7, three boots): finding 32. Boot 1 froze in play (the placed sim spinning in the job
+  wait); boot 2 0.72x, no freeze; the training boot 0.47x. The census: time base 1.0000x, Sleep(1) 1.08x, no refused
+  steps, the sim never sleeps when behind. The user parked the freeze ("skip the deadlock for now").
+- PGO: run 7's console stream (out/console_runs/run7/pgo/banjo_pgo_1.stream, 19.5 MB) merged into pgo-inplace/ (867
+  .gcda). The step census (per-step host and CPU time, job waits per step; ncaa14_timer_census) added to
+  app/src/ncaa14_keys.cpp before the build; it needs no post_codegen (the hooks existed).
+- Build: app/out/switch-pgo-use (`-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON`, in place, -j2; scratch
+  build_switch_pgo_use_j2.bat), log out/switch_build_pgo_use_1.log. Memory stop limit raised to 99 % by the user.
+- Run 8's toml: run 7's without the placement, "NCAA sim" at 0x3A (fallback launch: 0x3B).
+
+## The speed plan (the user, 2026-12-10)
+
+In this order, measuring after each step, stopping as soon as live play reaches 1.0x:
+1. Run 8: the priority fix ("NCAA sim" at 0x3A) plus the PGO build. The user runs it and brings back the files.
+   Expected about 0.9x at 1785 MHz (0.85-0.95): about +0.14x from the priority (run 4 launch 2's 0.86x against 0.72x),
+   about +0.04-0.05x from PGO (finding 32).
+2. Trim Renut's per-draw capture cost on the main loop ("NCAA swap"), and smooth the readback bursts.
+3. Only if still short: broaden the verified copies (the 946 of 4,435; findings 29-31).
+4. Overclock as the last margin (run 6: 0.83x at 1963.5 MHz against 0.72x at 1785).
+- Build 37 (the PGO-use build, 21:55, md5 9a084a5a8627a8e859455f4b79a352f5) and nx67 (coin toss reached, sim at 0x3a,
+  no hang): finding 32. Scratch emu_play.py (emu_check.py with a build folder). Package out/console_pkg/run8: the
+  NRO, its ELF (app/out/switch-pgo-use/renut), the toml (sim 0x3A, no placement) and FALLBACK_TOML (sim 0x3B).

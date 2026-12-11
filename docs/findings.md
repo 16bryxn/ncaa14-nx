@@ -990,3 +990,51 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     wait under 2 ms before a tick spins on NtYieldExecution (in the menus about 900 yields a second); Sleep(1) took
     1.66 ms in Ryujinx. In emulator play the simulation's timer wait ran about 6 times a second, every one "due and
     ready" with no sleep (the emulator is GPU-bound); the console run decides.
+
+## 32. Console run 7: the simulation never sleeps while behind; its job wait's yields give its core away (run 8's fix)
+
+- **Tag:** NCAA-ONLY (the game's job wait and loop timer under Horizon's scheduler). **Status:** measured (2026-12-10,
+  out/console_runs/run7, Switch build 36 and the PGO training build, handheld, 1785 MHz, the forwarder); the fix
+  ships in run 8 (out/console_pkg/run8), not yet run on the console.
+- **The user's report:** boot 1 (build 36, "NCAA sim" placed on cores 2-3) froze on a pass at 4:15 of the game
+  clock, the audio still playing; boot 2 (the same NRO and toml) played a quarter and a half, offense and defense, no
+  freeze; the training boot ran slower, no freeze. Replays of a play in the commentary run at full speed: only live
+  play is slow.
+- **The freeze (renut_001.log, about 20:02:35):** the 30 Hz loop (00126EB0) went to 0 ticks a window while the frame
+  loop kept 30 fps; the simulation spun in sub_82488530 called from sub_8355EFC0, in the run-jobs mode (about 6,600
+  waits per 10 s) while the workers sat in event waits. The same signature as run 4 launch 2's freeze. Boots with the
+  sim placed: 3 frozen of 6; unplaced: 0 of 4. Parked by the user ("skip the deadlock for now"); run 8 drops the
+  placement, so it should not come back. Open: the lost wake-up itself is not understood.
+- **Speed:** boot 2 (placed, capped play) 0.72x, the same as run 6's unplaced 0.72x: the placement bought nothing.
+  The training boot 0.47x (instrumented code).
+- **The loop-timer census (boot 2, the capped-play windows, scratch census_sum.py):**
+  - The time base: guest/real 1.0000x in all 52 windows. The clock the game compares against is right.
+  - Sleep(1) on the console: 35,857 of the sim's sleeps, asked 35,857 ms, slept 38,676 (1.08x, late 79 us each). The
+    sleeps are accurate.
+  - "Due, refused" (the ready gate saying no): 0 calls. The gate never holds the step back.
+  - The sim slept (2 ms or more to go) in only 23 of 54 windows, the ones where it was ahead (between plays and in the
+    huddle). In the other 31 every timer call was "due and ready": it was behind and did not sleep at all.
+  - **So the simulation does not sleep while behind.** Finding 31's "held off its core about 20 ms a tick" is not
+    the timer.
+- **Where the time goes in the slowest live windows (about 16 ticks a second):** the sim's own CPU 45-57 % of a core,
+  the process about 310 of 400 %; the timer's sleeps under 25 ms a second; 200-570 job-wait yields a second. Every
+  guest thread runs at 0x3B, so each yield in sub_82A21FC0 (MaybeYield) hands the sim's core to a ready worker of the
+  same priority for up to a 10 ms slice, and the sim waits for its slice back even when its job is done.
+- **The fix in run 8:** "NCAA sim" one step above its workers, priority 0x3A (`switch_thread_priorities`, still
+  below "NCAA swap" 0x2E, the renderer 0x2C and audio 0x2B), no core placement (mask 0xF), and the PGO-optimised
+  build (profile: run 7's training stream, 867 .gcda; `-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON`). A yield of a
+  higher-priority thread is a no-op against lower ones, so the sim keeps its core until it really blocks. Evidence:
+  run 4 launch 2's raised-priority boot averaged 0.86x (0.75-0.95); its freezes go with the placement (run 7: placed
+  3 of 6 froze, unplaced 0 of 4), not with the priority. Risk: a worker the sim spins on could starve if it shares
+  the sim's core; the job wait's yield backoff sleeps 100 us after 16 quick yields, which lets it in.
+- **Expected:** about 0.85-0.95x in live play at 1785 MHz (the priority about +0.1-0.15x as in run 4 launch 2; PGO
+  about 10-15 % less CPU a tick). Not a sure 1.0x: the sim still waits for its workers' jobs.
+- **The build (Switch build 37, the PGO-use build; 20:4x-21:55, app/out/switch-pgo-use):** exit 0, check_exc_veneers
+  clean; `-fprofile-use` on all 968 compiled files, no missing-profile or coverage-mismatch warning (the 4
+  "mismatching definition" notes are LTO's -Wodr on the two Vulkan header copies, as in the generate build). NRO md5
+  9a084a5a8627a8e859455f4b79a352f5. Memory peaked about 81 % in the link.
+- **nx67 (Ryujinx, build 37, out/emu_nx67.toml, run 8's thread keys; 21:56-22:01):** the main menu at 103 s,
+  Exhibition loaded to the coin toss, no hang or bad call (the 52 `cache:\` path errors as nx65). "NCAA sim" named at
+  priority 0x3a (mask 0x7: the system core excluded). The step census works (about 30 steps a second in the menus;
+  in the game load 24-57 a second, steps of 8-40 ms). The memory watcher stopped Ryujinx at 99 % at the run's end,
+  after the script's last check; the toml was put back. No snap was run in the emulator; the console decides.

@@ -241,11 +241,28 @@ static void JobWaitWake(uint8_t* base, uint32_t counter) {
 }  // namespace ncaa14
 #endif
 
+// ncaa14-nx (2026-12-10, console run 7 -> run 8; docs/findings.md 32): the step census (with ncaa14_timer_census):
+// each 30 Hz step's host time against its thread's own CPU time, and the same for the job waits inside it, so a live
+// play's step splits into its own work, the jobs it ran or spun on while waiting, and the time it was off its core.
+// Defined with the timer census below.
+namespace ncaa14 {
+thread_local bool t_runs_sim_step = false;  // this thread has run the 30 Hz loop's step (the loop-timer census)
+struct CensusMark {
+  uint64_t wall = 0, cpu = 0;
+  bool on = false;
+};
+CensusMark CensusBegin();
+void CensusEndStep(const CensusMark& mark);
+void CensusEndJobWait(const CensusMark& mark);
+}  // namespace ncaa14
+
 REX_HOOK_RAW(sub_82488530) {
+  const ncaa14::CensusMark mark = ncaa14::t_runs_sim_step ? ncaa14::CensusBegin() : ncaa14::CensusMark{};
 #if REX_PLATFORM_SWITCH
   ncaa14::JobWaitBlock(base, ctx.r3.u32, ctx.r4.u32, ctx.r6.u32);
 #endif
   __imp__sub_82488530(ctx, base);
+  if (mark.on) ncaa14::CensusEndJobWait(mark);
 }
 
 REX_HOOK_RAW(sub_82A23798) {
@@ -264,10 +281,6 @@ REX_HOOK_RAW(sub_82836FD0) {
   if ((ctx.r3.u32 & 0xFF) != 0) {
     ncaa14::g_ingame_services_requested.store(true, std::memory_order_release);
   }
-}
-
-namespace ncaa14 {
-thread_local bool t_runs_sim_step = false;  // this thread has run the 30 Hz loop's step (the loop-timer census)
 }
 
 REX_HOOK_RAW(sub_824F9EA8) {
@@ -319,7 +332,9 @@ REX_HOOK_RAW(sub_824F9EA8) {
       ncaa14::g_ingame_services_requested.store(false, std::memory_order_release);
     }
   }
+  const ncaa14::CensusMark mark = ncaa14::CensusBegin();
   __imp__sub_824F9EA8(ctx, base);
+  if (mark.on) ncaa14::CensusEndStep(mark);
 }
 
 // ncaa14-nx (2026-12-10, console run 7; docs/findings.md 31): the loop-timer census. Run 6's simulation spent about 20
@@ -396,6 +411,61 @@ static std::string Histogram(std::atomic<uint64_t> (&hist)[kBuckets]) {
   return out;
 }
 
+// The step census (declared above the job wait's hook).
+struct StepStats {
+  std::atomic<uint64_t> steps{0}, step_wall_ns{0}, step_cpu_ns{0}, longest_step_ns{0};
+  std::atomic<uint64_t> waits{0}, wait_wall_ns{0}, wait_cpu_ns{0};
+};
+StepStats g_step;
+static uint64_t SelfCpuNs() {
+#if REX_PLATFORM_SWITCH
+  u64 ticks = 0;
+  if (R_FAILED(svcGetInfo(&ticks, InfoType_ThreadTickCount, threadGetCurHandle(), UINT64_MAX))) return 0;
+  return armTicksToNs(ticks);
+#else
+  return 0;  // the PC: not measured
+#endif
+}
+CensusMark CensusBegin() {
+  static const bool on = REXCVAR_GET(ncaa14_timer_census);
+  CensusMark mark;
+  if (!on) return mark;
+  mark.on = true;
+  mark.wall = TimerNowNs();
+  mark.cpu = SelfCpuNs();
+  return mark;
+}
+void CensusEndStep(const CensusMark& mark) {
+  const uint64_t wall = TimerNowNs() - mark.wall, cpu = SelfCpuNs() - mark.cpu;
+  g_step.steps.fetch_add(1, std::memory_order_relaxed);
+  g_step.step_wall_ns.fetch_add(wall, std::memory_order_relaxed);
+  g_step.step_cpu_ns.fetch_add(cpu, std::memory_order_relaxed);
+  uint64_t longest = g_step.longest_step_ns.load(std::memory_order_relaxed);
+  while (wall > longest && !g_step.longest_step_ns.compare_exchange_weak(longest, wall, std::memory_order_relaxed)) {}
+}
+void CensusEndJobWait(const CensusMark& mark) {
+  g_step.waits.fetch_add(1, std::memory_order_relaxed);
+  g_step.wait_wall_ns.fetch_add(TimerNowNs() - mark.wall, std::memory_order_relaxed);
+  g_step.wait_cpu_ns.fetch_add(SelfCpuNs() - mark.cpu, std::memory_order_relaxed);
+}
+
+static void StepCensusReport(double s) {
+  auto take = [](std::atomic<uint64_t>& v) { return v.exchange(0, std::memory_order_relaxed); };
+  const uint64_t steps = take(g_step.steps), wall = take(g_step.step_wall_ns), cpu = take(g_step.step_cpu_ns),
+                 longest = take(g_step.longest_step_ns), waits = take(g_step.waits),
+                 wait_wall = take(g_step.wait_wall_ns), wait_cpu = take(g_step.wait_cpu_ns);
+  if (steps == 0) return;
+  const double n = double(steps);
+  REXLOG_INFO("[ncaa14] sim steps (ncaa14_timer_census), {:.1f} s: {} steps ({:.1f}/s), a step {:.2f} ms of host time "
+              "and {:.2f} ms of its thread's CPU ({:.0f} % on a core; the longest {:.1f} ms); its job waits {:.1f} a "
+              "step, {:.2f} ms of host time and {:.2f} ms of CPU a step (running jobs or spinning); the rest of the "
+              "step {:.2f} ms host, {:.2f} ms CPU; off its core in a step {:.2f} ms (in job waits {:.2f})",
+              s, steps, n / s, double(wall) / n / 1e6, double(cpu) / n / 1e6, wall ? 100.0 * double(cpu) / double(wall) : 0.0,
+              double(longest) / 1e6, double(waits) / n, double(wait_wall) / n / 1e6, double(wait_cpu) / n / 1e6,
+              double(wall - std::min(wall, wait_wall)) / n / 1e6, double(cpu - std::min(cpu, wait_cpu)) / n / 1e6,
+              double(wall - std::min(wall, cpu)) / n / 1e6, double(wait_wall - std::min(wait_wall, wait_cpu)) / n / 1e6);
+}
+
 static void TimerCensusReport(uint8_t* base) {
   const int64_t now = int64_t(TimerNowNs());
   int64_t last = g_timer_last_report_ns.load(std::memory_order_relaxed);
@@ -423,6 +493,7 @@ static void TimerCensusReport(uint8_t* base) {
               double(guest_delta) * game_scale / 1e9, close_sleep, loop30, sim_object,
               loop30 ? int64_t(GuestU64(base, loop30 + 64)) : 0, loop30 ? int64_t(GuestU64(base, loop30 + 96)) : 0,
               loop30 ? int64_t(GuestU64(base, loop30 + 88)) : 0);
+  StepCensusReport(s);
   for (int who = 0; who < 2; ++who) {
     for (int k = 0; k < kTimerClasses; ++k) {
       TimerClassStats& t = g_timer[who][k];
