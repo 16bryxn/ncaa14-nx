@@ -936,3 +936,43 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - Build 37 (the PGO-use build, 21:55, md5 9a084a5a8627a8e859455f4b79a352f5) and nx67 (coin toss reached, sim at 0x3a,
   no hang): finding 32. Scratch emu_play.py (emu_check.py with a build folder). Package out/console_pkg/run8: the
   NRO, its ELF (app/out/switch-pgo-use/renut), the toml (sim 0x3A, no placement) and FALLBACK_TOML (sim 0x3B).
+
+## Console run 8 results, run 9's package (2026-12-11 00:10-)
+
+- Run 8 (out/console_runs/run8, three launches): finding 33. 0.99x skills trainer, 0.96x game at 1785 (min 26.1
+  ticks), 0.98x snow game at 1963.5. Launches 1-2 crashed in the particle draw sub_8247F690 starting a game.
+- Scratch tools: speed_segments.py (30 Hz ticks per capped segment of a renut log), thread_cpu.py (rex_profile's
+  thread CPU over blocks by index: its "==== N s" is the window length, not the time), fn_of.py (guest function of
+  an address, from codegen.partition.json). switch-cpu-profile.py needs devkitA64's bin on PATH (aarch64-none-elf-nm).
+  banjo_profiler.log holds all launches of a run: a launch starts at each "CPU profiler: sampling" line.
+- For step 2 (run 8, the game at 1785, reports 15-21 of the log):
+  - The slowest windows: a step 28.8 ms of the sim's CPU plus 6.9 ms off its core (3.1 of it in job waits), against
+    33.3 ms. Threads above the sim: "NCAA swap" 44.5 % (core 0 only), "renut render" 30.4 % (0x2C), the CPU
+    profiler's sampler 10-12 % (0x1E, mask 0x7, about 760 wakes a second: off in run 9), "renut stage" 7 %, audio 6.6 %.
+  - "NCAA swap" (the profiler's "main"): its system calls are mostly waits (the 30 fps cap's sleep via
+    sub_8244D7F0, the present wait sub_8244C270); Renut's capture on it: MarkedDelta 1.7 %, CaptureDeferred 0.8 %,
+    SetTexture 0.9 % of its running samples, plus BaseHeap::AllocRange 2.9 % (a guest heap allocation per frame or
+    draw: find the caller) and memcpy 2.2 %.
+  - "renut render": 60 % of its running samples wait for work; FastDrawLocked 7.4 %, PushFloatConstants 3.6 %,
+    FillTextures 1.8 %, Replay 1.7 %, ConvertVertices 1.2 %, PagesClean 1.1 %, CaptureFrameLocked 0.5 % (the
+    every-10-s captures).
+  - Readbacks: 27-72 MB every 10 s in play, the most 18.9 MB in a frame; installing them 23-114 ms per 10 s, the
+    most 4.5 ms in a frame (CompleteRectReadbacksLocked 0.6 % of renut render): the bursts to smooth.
+- Run 9: post_codegen 12 (the guard, 00:2x-01:12) and 13 (the lock: sub_82A11498, sub_82A0B860), then the PGO-use
+  build; the toml as run 8 plus ncaa14_particle_guard, banjo_cpu_profiler off.
+- Build 38 (post_codegen 13, 02:05-02:51, clean) and nx68 (Ryujinx, out/emu_nx68.toml: run 8's emulator toml plus
+  the guard, the profiler off): menu at 109 s, Exhibition, play; stopped by the 99 % memory watch at 285 s (not a
+  crash: the log runs on to the stop); no particle line. objdump: the hooks inlined by LTO, not bypassed;
+  sub_82A0B910 (frees all of a list's blocks) found and hooked: post_codegen 14 (03:12-), build 39 (finding 33).
+- College Football Revamped (overnight research only, nothing in the port changed): docs/revamped-plan.md. The
+  downloads (official MediaFire links of the team's guide; qkl_fe2ig and qkl_stream behind a browser check, not
+  fetched) and the DLC unpacked are in D:\ncaa14\ref\revamped (2.9 GB, game data: never committed).
+- Build 39 (post_codegen 14, 03:12-04:11: 5012 hooked addresses respected, hook_bypass_check 0 bypassed; the build
+  04:11-04:52, 6 steps, EXIT 0, check_exc_veneers clean, no profile warnings). objdump: the three free hooks
+  tail-call ParticleFree with their originals; the only direct calls of an original (sub_82A0B860's, twice in
+  sub_82A11188) are ParticleFree inlined there, one behind the guard's off switch and one inside the lock; nothing
+  calls the originals of sub_82A11498 or sub_82A0B910 directly; the guest table maps all four addresses to the hooks.
+- nx69 (build 39, out/emu_nx68.toml): menu at 110 s, Exhibition, the stadium intro rendered right at 239 s; stopped by
+  the 99 % memory watch at 300 s; no crash, and no particle line again (no block was freed in the menus and the
+  pre-game in the emulator, so the lock is untested under contention there: the console run tells).
+- Run 9's package: out/console_pkg/run9, build 39's NRO (md5 a8bf80a7d9f497b1d72f4622e6efec5b) and ELF.

@@ -27,6 +27,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 #include <rex/chrono/clock.h>
@@ -35,6 +36,8 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/platform.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 #if REX_PLATFORM_SWITCH
 #include <switch.h>  // svcWaitForAddress / svcSignalToAddress (the job wait), armGetSystemTick
 #endif
@@ -47,6 +50,10 @@ REX_EXTERN(__imp__sub_82A23798);  // a job's completion: +1 on the counter's hig
 REX_EXTERN(__imp__sub_82AB01D8);  // the game loop timer's wait before a tick (sleeps or yields)
 REX_EXTERN(__imp__sub_82AAFC10);  // the loop timer's time to the next tick (ns, from the time base)
 REX_EXTERN(__imp__sub_824F0B48);  // the 30 Hz loop's ready check (the gate at 83E488EC)
+REX_EXTERN(__imp__sub_8247F690);  // the particle draw: one list of 16 KB record blocks into a vertex buffer
+REX_EXTERN(__imp__sub_82A11498);  // a block list's compaction: frees the blocks with no live record
+REX_EXTERN(__imp__sub_82A0B860);  // a block list's pop: frees the last block
+REX_EXTERN(__imp__sub_82A0B910);  // a block list's clear: frees every block
 
 namespace ncaa14 {
 
@@ -599,4 +606,147 @@ REX_HOOK_RAW(sub_82AB01D8) {
   RexDelayCensusRead(&after[0], &last_asked, &asked_after, &after[1], &after[2], &after[3]);
   ncaa14::TimerCensusAdd(base, timer, remaining_seq, ready_seq, before, after, asked_after - asked_before,
                          host1 - host0, guest1 - guest0);
+}
+
+// ncaa14-nx (2026-12-11, console run 8; docs/findings.md 33): the particle draw's guard. sub_8247F690 (on the main
+// loop's thread, from the render step sub_824FF6F8) turns a list of particle record blocks into vertices: the list
+// {+4 the block array, +8 the block count}; a block is 256 records of 64 bytes, then at +16384 the first live
+// record and at +16388 how many (the allocator sub_82480F18 keeps first + count <= 256; blocks come from the shared
+// 16 KB pool, sub_82A113B0). Run 8 crashed twice in it at the start of a game: a block's header held garbage (a
+// block already back in the pool and reused, or its pages released), so the record pointer ran past the guest's
+// committed memory (0x0300xxxx). The guard checks every block of the list before the draw: its 16 KB and header
+// readable, first and count within 0..256; if one is not, that draw is skipped (nothing is drawn for that list in
+// that frame; the caller does not use the result) and counted. Valid lists draw as before (pixel-identical).
+REXCVAR_DEFINE_BOOL(ncaa14_particle_guard, true, "NCAA14",
+                    "Skip a particle draw (sub_8247F690) whose record blocks are not readable or whose headers are out "
+                    "of range, instead of crashing; logs each kind once and a count every 10 s");
+
+namespace ncaa14 {
+std::atomic<uint64_t> g_particle_draws{0}, g_particle_skipped{0};
+std::atomic<uint32_t> g_particle_details{0};
+std::atomic<int64_t> g_particle_last_report_ms{0};
+std::atomic<uint64_t> g_particle_frees{0}, g_particle_frees_waited{0}, g_particle_draws_busy{0};
+
+static bool GuestReadable(uint32_t low, uint32_t high) {
+  auto* memory = REX_KERNEL_MEMORY();
+  if (!memory) return false;
+  auto* heap = memory->LookupHeap(low);
+  if (!heap || memory->LookupHeap(high) != heap) return false;
+  return heap->QueryRangeAccess(low, high) != rex::memory::PageAccess::kNoAccess;
+}
+
+// 0: the list is fine. Otherwise why not, with the block's index and what was read.
+struct ParticleListCheck {
+  int why = 0;  // 1 list unreadable, 2 too many blocks, 3 block array unreadable, 4 block unreadable, 5 bad header
+  uint32_t count = 0, index = 0, block = 0, first = 0, live = 0;
+};
+
+static ParticleListCheck CheckParticleList(uint8_t* base, uint32_t list) {
+  ParticleListCheck c;
+  if (list == 0 || !GuestReadable(list, list + 11)) return c.why = 1, c;
+  const uint32_t array = GuestU32(base, list + 4);
+  c.count = GuestU32(base, list + 8);
+  if (int32_t(c.count) <= 0) return c;  // the draw does nothing for an empty list
+  if (c.count > 4096) return c.why = 2, c;
+  if (!GuestReadable(array, array + c.count * 4 - 1)) return c.why = 3, c;
+  for (uint32_t i = 0; i < c.count; ++i) {
+    c.index = i;
+    c.block = GuestU32(base, array + i * 4);
+    if (c.block == 0 || c.block > 0xFFFFFFFFu - 16392 || !GuestReadable(c.block, c.block + 16391)) return c.why = 4, c;
+    c.first = GuestU32(base, c.block + 16384);
+    c.live = GuestU32(base, c.block + 16388);
+    if (c.first > 256 || c.live > 256 || c.first + c.live > 256) return c.why = 5, c;
+  }
+  return c;
+}
+
+static void ParticleGuardReport() {
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+  int64_t last = g_particle_last_report_ms.load(std::memory_order_relaxed);
+  if (last == 0) {
+    g_particle_last_report_ms.compare_exchange_strong(last, now);
+    return;
+  }
+  if (now - last < 10000 || !g_particle_last_report_ms.compare_exchange_strong(last, now)) return;
+  const uint64_t draws = g_particle_draws.exchange(0, std::memory_order_relaxed);
+  const uint64_t skipped = g_particle_skipped.exchange(0, std::memory_order_relaxed);
+  const uint64_t busy = g_particle_draws_busy.exchange(0, std::memory_order_relaxed);
+  const uint64_t frees = g_particle_frees.exchange(0, std::memory_order_relaxed);
+  const uint64_t waited = g_particle_frees_waited.exchange(0, std::memory_order_relaxed);
+  if (skipped == 0 && busy == 0 && waited == 0) return;  // a line only when the guard or the lock acted
+  REXLOG_WARN("[ncaa14] particle guard (ncaa14_particle_guard), {:.1f} s: {} of {} particle draws skipped (a record "
+              "block unreadable or its header out of range), {} not drawn while a free held the lists; {} block "
+              "frees, {} of them waited for a draw",
+              double(now - last) / 1000.0, skipped, draws, busy, frees, waited);
+}
+}  // namespace ncaa14
+
+// ncaa14-nx (2026-12-11, console run 8; docs/findings.md 33): the particle lists' lock. A particle list's blocks are
+// freed by sub_82A11498 (frees the blocks with no live record, then closes the gaps in the array) and sub_82A0B860
+// (frees the last block), from the particle update sub_82489270 (reached through a pointer, on whichever thread runs
+// it), and sub_82A0B910 (frees all of a list's blocks: a teardown), while the main loop's render step draws the same
+// lists (sub_8247F690). A block freed mid-draw goes back to the game heap and is reused: the draw then reads another
+// object's bytes as its header (run 8's two crashes; glitched vertices when the garbage stays in memory). The lock keeps the two apart: the frees take it and wait (a draw never
+// waits on the game's threads, so they cannot wait in a circle); the draw waits for it at most 2 ms, and past
+// that the list is not drawn in that frame. Recursive, so a free reached from inside a draw on the same thread passes.
+// On with ncaa14_particle_guard. Counted in the guard's 10 s line; the first frees say which thread frees.
+namespace ncaa14 {
+std::recursive_timed_mutex g_particle_lists;
+std::atomic<uint32_t> g_particle_free_notes{0};
+thread_local bool t_draws_particles = false;  // this thread has run the particle draw (the render step)
+
+static void ParticleFree(PPCContext& ctx, uint8_t* base, const char* what, void (*original)(PPCContext&, uint8_t*)) {
+  static const bool on = REXCVAR_GET(ncaa14_particle_guard);
+  if (!on) {
+    original(ctx, base);
+    return;
+  }
+  const uint32_t list = ctx.r3.u32;
+  std::unique_lock<std::recursive_timed_mutex> hold(g_particle_lists, std::try_to_lock);
+  if (!hold.owns_lock()) {
+    g_particle_frees_waited.fetch_add(1, std::memory_order_relaxed);
+    hold.lock();
+  }
+  g_particle_frees.fetch_add(1, std::memory_order_relaxed);
+  if (g_particle_free_notes.fetch_add(1, std::memory_order_relaxed) < 4)
+    REXLOG_INFO("[ncaa14] particle guard: {} (list {:08X}) on {} (caller LR {:08X})", what, list,
+                t_runs_sim_step ? "the simulation's thread" : t_draws_particles ? "the render's thread" : "another thread",
+                uint32_t(ctx.lr));
+  original(ctx, base);
+}
+}  // namespace ncaa14
+
+REX_HOOK_RAW(sub_82A11498) { ncaa14::ParticleFree(ctx, base, "freeing a list's empty blocks", __imp__sub_82A11498); }
+REX_HOOK_RAW(sub_82A0B860) { ncaa14::ParticleFree(ctx, base, "freeing a list's last block", __imp__sub_82A0B860); }
+REX_HOOK_RAW(sub_82A0B910) { ncaa14::ParticleFree(ctx, base, "freeing all of a list's blocks", __imp__sub_82A0B910); }
+
+REX_HOOK_RAW(sub_8247F690) {
+  static const bool on = REXCVAR_GET(ncaa14_particle_guard);
+  if (!on) {
+    __imp__sub_8247F690(ctx, base);
+    return;
+  }
+  ncaa14::ParticleGuardReport();
+  ncaa14::g_particle_draws.fetch_add(1, std::memory_order_relaxed);
+  ncaa14::t_draws_particles = true;
+  // A free under way: wait for it (frees are short), at most 2 ms; past that this list is not drawn in this frame.
+  std::unique_lock<std::recursive_timed_mutex> hold(ncaa14::g_particle_lists, std::chrono::milliseconds(2));
+  if (!hold.owns_lock()) {
+    ncaa14::g_particle_draws_busy.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  const ncaa14::ParticleListCheck c = ncaa14::CheckParticleList(base, ctx.r4.u32);
+  if (c.why == 0) {
+    __imp__sub_8247F690(ctx, base);
+    return;
+  }
+  ncaa14::g_particle_skipped.fetch_add(1, std::memory_order_relaxed);
+  if (ncaa14::g_particle_details.fetch_add(1, std::memory_order_relaxed) < 12) {
+    static const char* const kWhy[] = {"", "the list unreadable", "too many blocks", "the block array unreadable",
+                                       "a block unreadable", "a block header out of range"};
+    REXLOG_WARN("[ncaa14] particle guard: draw skipped, {} (list {:08X}, {} blocks; block {} at {:08X}: first {} "
+                "live {}; caller LR {:08X})",
+                kWhy[c.why], ctx.r4.u32, c.count, c.index, c.block, c.first, c.live, uint32_t(ctx.lr));
+  }
 }

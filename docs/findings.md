@@ -1038,3 +1038,58 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   priority 0x3a (mask 0x7: the system core excluded). The step census works (about 30 steps a second in the menus;
   in the game load 24-57 a second, steps of 8-40 ms). The memory watcher stopped Ryujinx at 99 % at the run's end,
   after the script's last check; the toml was put back. No snap was run in the emulator; the console decides.
+
+## 33. Console run 8: 0.96-0.99x in play; a particle draw reads a block already back in the pool (2 crashes of 3)
+
+- **Tag:** NCAA-ONLY (the game's particle blocks; exposed by run 8's build or its thread priority, not yet split).
+  **Status:** speed measured (2026-12-11, out/console_runs/run8, build 37, handheld, the forwarder); the crash
+  located, guarded in run 9 (`ncaa14_particle_guard`), its cause open.
+- **The user's report:** launches 1 and 2 crashed starting a game (one before the intro cut-scenes, one during; in
+  one the "continue (A)" prompt before the game glitched just before). Launch 3 went to the skills trainer first: full
+  speed and smooth; then a game, "it feels like 1, a few stutters and slight slow mo in the busiest times"; then a
+  snow game at 1963 MHz, a little better than the old overclocked day game. Small graphical glitches; snow on the
+  field flickers.
+- **Speed (the 30 Hz loop in capped play, scratch speed_segments.py):** skills trainer 29.8 ticks a second, **0.99x**
+  (17 windows, 16 of them >= 29); the game at 1785 MHz 28.8, **0.96x** (23 windows, min 26.1); the snow game at
+  1963.5 MHz 29.5, **0.98x** (min 28.4). Run 7 boot 2 0.73x (min 15.7), run 6 0.73x / 0.85x (1963.5). Expected was
+  0.85-0.95x: the priority step did more than run 4's 0.86x suggested.
+- **The crash (both launches; rex_crash.log holds both, renut_002.log the guest side):** a read of guest
+  0x03000050/0x03000070 (past the committed virtual memory) at image+0x6dd678 in `__imp__sub_8247F690` (the original,
+  not a copy), on "NCAA swap" (the main loop's render step: sub_824FF6F8 <- ... <- sub_8247E820 <- sub_82477D10).
+  sub_8247F690 turns a list of particle record blocks into vertices (list +4 the block array, +8 the count; a block is
+  256 records of 64 bytes, at +16384 the first live record, at +16388 the live count; the allocator sub_82480F18 keeps
+  first + count <= 256, and new blocks come from the shared 16 KB pool sub_82A113B0). The record pointer is block +
+  first * 64 (rlwinm 6,0,25), so a garbage first lands up to 64 MB away: the block was back in the pool and reused (or
+  released) while the render drew it. Garbage that stays in memory draws garbage vertices first: the user's glitched
+  prompt before one crash fits, and maybe the snow flicker (snow is particles).
+- **The particle data is double-buffered:** sub_82477D10 draws buffer [index] (a table at +360), then flips the index
+  (index + 1 mod 2) and hands it to sub_82454E40, a plain slot store plus listener calls, no lock. Whatever keeps the
+  update side off the buffer being drawn is timing or a sync not yet found.
+- **New in run 8:** no earlier console run (3-7, about 20 boots) crashed there. Run 8 changed two things: the LTO+PGO
+  build (build 36 had no LTO) and "NCAA sim" at 0x3A. The guest barriers compile to `dmb` with memory clobbers in both
+  (REX_GUEST_LWSYNC / SYNC / EIEIO), so LTO does not drop them. Which change exposes it is not yet known.
+- **Run 9's guard (app/src/ncaa14_keys.cpp, REX_HOOK_RAW(sub_8247F690), on by default):** before the draw, every
+  block of the list is checked (its 16 KB and header readable, BaseHeap::QueryRangeAccess; first and count within
+  0..256); if one fails, that draw is skipped (the caller ignores the result) and counted, the first 12 with the
+  block's header. Valid lists draw as before. It stops this crash; it cannot catch a reused block whose header looks
+  valid, so a glitch can remain until the cause is found.
+- **Where the blocks are freed (read after the first guard was written):** sub_82A113B0 appends a block (16,400
+  bytes from the game heap, the object at 0x826904E8, vtable +4; header zeroed) to the list the draw reads (+0 the
+  current block, +4 the array, +8 the count, +12 the capacity). sub_82A11498 frees every block with no live record
+  (vtable +12) and then closes the gaps in the array; sub_82A0B860 frees the last one. The particle update
+  sub_82489270 (reached only through a pointer: its thread is not known from the code) calls both. A free between
+  the draw's read of a block pointer and its reads of that block hands the draw another object's memory.
+- **Run 9's lock (with the guard, ncaa14_particle_guard; post_codegen 13):** REX_HOOK_RAW on sub_82A11498 and
+  sub_82A0B860 takes a host lock (std::recursive_timed_mutex) around the free, waiting as long as needed; the draw
+  takes the same lock for its check and the draw, waiting at most 2 ms and otherwise not drawing that list in that
+  frame. A draw never waits on the game's threads, so they cannot wait in a circle. The first 4 frees log which
+  thread frees (the simulation's, the render's, another); the 10 s line counts frees, frees that had to wait for a
+  draw (the race itself), and draws not made. The guard's check stays behind the lock as a second line.
+- **A third free path, and the hooks checked (2026-12-11, nx68):** the emulator run nx68 (build 38, the lock on
+  sub_82A11498 and sub_82A0B860) logged no particle-guard line in 285 s (stopped there by the 99 % memory watch,
+  not a crash). objdump of build 38 showed why that was
+  not a bypass: LTO inlined both hooks into their callers, and the callers of `__imp__sub_82A11498` /
+  `__imp__sub_82A0B860` are those inlined hooks (pthread_mutex_lock and the recursive_timed_mutex calls in place).
+  The free sites in the menus and the boot simply had not run. Reading the other callers of the block pool found
+  sub_82A0B910, which frees every block of a list (a teardown path; when it runs is not yet traced): the same lock
+  now covers it (REX_HOOK_RAW(sub_82A0B910), post_codegen 14: 5012 hooked addresses respected, one more).
