@@ -1093,3 +1093,25 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   The free sites in the menus and the boot simply had not run. Reading the other callers of the block pool found
   sub_82A0B910, which frees every block of a list (a teardown path; when it runs is not yet traced): the same lock
   now covers it (REX_HOOK_RAW(sub_82A0B910), post_codegen 14: 5012 hooked addresses respected, one more).
+
+## 34. Console run 9: every start crashes 1.7 s in, a startup texture copy past committed guest memory (profiler off?)
+
+- **Tag:** OPEN. **Status:** 3 of 3 launches (2026-12-11 16:10, build 39, out/console_runs/run9); a two-way test
+  (run 9b) packaged.
+- **The crash:** Main XThread (F8000020), before the EA SPORTS screen: a read of guest 0x03000000 in the Fast hot
+  copy of sub_83081DF8 (image+0xdb6b30, an unrolled 1 KB-a-turn vector copy; called from sub_836A11C8 <-
+  sub_826DC590 <- ... the resource translator, "ddsTex:'WHITE_CO..." on the stack: a DDS texture loaded into
+  physical memory 0xB5778000). The copy's source pointer reached 0x02FFFF20 with at least 0x400 bytes left, about
+  3.7 MB past the file data at 0x02C70100. The same registers in all three launches.
+- **Why the fault was not answered:** on a console the views are mapped lazily (RexGmFaultIn on the data abort;
+  Ryujinx maps eagerly, EagerViews). RexGmFaultIn answers only for a committed chunk; the host region from guest
+  0x03000000 to 0x30000000 was wholly unmapped and no "AllocFixed: could not commit" line was logged, so the guest
+  never committed 0x03000000: the copy's source or length was wrong, not the mapping.
+- **Run 8's particle crash read 0x03000050/0x03000070, the same boundary.** Finding 33's freed-block reading may be
+  wrong; the two could be one bug (a size or pointer read too early). Open.
+- **What changed:** runs 1-8 all ran with banjo_cpu_profiler = true; run 9 was the first with it off (the sampler
+  pauses every registered thread about 760 times a second: timing). The build also changed (build 39: post_codegen
+  13/14, all 36 hot shards recompiled for the 946-copy list). nx68/nx69 (Ryujinx, profiler off, build 38/39) start
+  and play, but the emulator differs (eager views, its own timing).
+- **Run 9b (out/console_pkg/run9b):** A = build 39 with the profiler on; B = build 37 (run 8's) with the profiler
+  off. A starts and B crashes: the profiler hides an older startup bug. A crashes: build 39 is at fault.

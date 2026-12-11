@@ -976,3 +976,7 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   the 99 % memory watch at 300 s; no crash, and no particle line again (no block was freed in the menus and the
   pre-game in the emulator, so the lock is untested under contention there: the console run tells).
 - Run 9's package: out/console_pkg/run9, build 39's NRO (md5 a8bf80a7d9f497b1d72f4622e6efec5b) and ELF.
+- Run 9 (16:10, out/console_runs/run9): every launch crashed 1.7 s in (finding 34). Run 9b packaged: test A build 39
+  with the profiler on, test B build 37 with the profiler off.
+- Revamped: qkl_fe2ig and qkl_stream still to fetch; the browser tools were not available, so the user downloads
+  them in a browser into D:\ncaa14\ref\revamped\xbox360_release\files.
