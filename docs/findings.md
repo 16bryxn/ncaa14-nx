@@ -1250,3 +1250,46 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   frames, the part finding 36's 66 % (long frames with no renderer wait) needs; it loses where it waits. The
   slow-frame report had never run in this port, so the console keeps only the pauses it ran in runs 1-9. Restoring the
   wait callers is one line, for a later run if the waits need them.
+
+## 39. Run 11's crash: a virtual call through a dead object (sub_830D8748), and the relaxed guest compare-and-swap
+
+- **Tag:** NCAA-ONLY (the site), BASE (the memory-ordering keys: any rexglue port on the A57). **Status:** 2026-12-12,
+  build 43 (run 12): guarded at the site, the compare-and-swap fully ordered; the root cause is not proven.
+- **Seen:** console run 11 (build 42), about 12 minutes into a game, on the main loop thread during the render step:
+  abort() from rex::runtime::InvalidFunctionTrap, lr 830D87B8. rex_crash.log has the host and guest stacks, but not
+  the target: the logger's `[bad call]` line never reached the file before the abort.
+- **The code (renut_recomp.46.cpp, sub_830D8748):** a loop over a vector of object pointers ([r3] begin, [r3+4] end,
+  the end read again each pass). For each it loads the object's vtable and calls the slot at +16 with f1, f2, r6-r9,
+  then stores 1 into the object's bytes +40 and +41. The call's result is not used. One element's slot held no
+  registered function, so the object was dead (freed and reused) or the vector was read while another thread changed
+  it: an object-lifetime race like findings 21 and 30.
+- **The cache: device** (cache:\tempxml\playNNNNN.xml fails "device not found" about a second before) is not it: the
+  same failures run through every console run, run 10 too, which did not crash. Xenia does not mount cache: by
+  default either.
+- **Why the Switch may lose such races more often:** the base's CPU keys ran the game's lwarx/stwcx. as relaxed
+  exclusives (`blur_guest_cas_relaxed`), with no `dmb ish` after them (`banjo_cpu_guest_cas_no_barrier`), and lwsync
+  as `dmb ishld` + `dmb ishst` (`blur_guest_fences_split`). That is exact for the PowerPC architecture, but the game's
+  own interlocked code has no barriers: NCAA's list push (82A22508) stores node->next with a plain store, then
+  publishes the node with stwcx. and no lwsync between them. The in-order Xenon seldom if ever reorders the two; an
+  out-of-order A57 with a relaxed stxr need not, so another core can pop the node and read a stale next. That is
+  how a list hands out an item twice or a freed one. The PC (x86: in-order stores, a full-barrier cmpxchg) cannot lose
+  that one, yet its crashes (findings 21, 30) show guest races of other kinds there too. deadpool-nx turned the same
+  keys off for Deadpool.
+- **Build 43:**
+  - app/ncaa14_switch_defaults.toml: `blur_guest_cas_relaxed = false` (ldaxr/stlxr), `banjo_cpu_guest_cas_no_barrier
+    = false` (the trailing `dmb ish` back, also on the SDK's own atomics), `blur_guest_fences_split = false` (a full
+    `dmb ish` for lwsync and eieio). Run-time keys: no codegen. It costs CPU time; the main loop had about half of
+    each frame free in run 11 (the frame limiter's 450-620 ms a second).
+  - sdk/src/system/function_dispatcher.cpp, `ncaa14_bad_call_skip_lrs` (default "830D87B8"): at a listed return
+    address, a call to ANY invalid target is skipped and logged, as findings 21's null-call skip. Only for sites whose
+    code after the call uses nothing the call produced. Not 82B2C970 or 82BD3970 (finding 30): their code goes on
+    through the same null pointer, so a skip only moves the crash.
+  - Every bad call now also goes to stderr, whose last 8 KB rex_crash.log carries with every log off, so the next
+    crash report names the target.
+- **Run 11's stutters (tools/switch-cpu-profile.py on banjo_profiler.log, build 42's ELF):** in play the game held
+  30 fps with the frame limiter waiting 450-620 ms a second. The stutters are single frames of 60-150 ms, 2-15 per
+  30 s. In those frames: up to 45 % (report 18) the main thread waiting in LockResource → BlockOnFence for a fence
+  held behind resolve readbacks (findings 37: such a wait queues a settle, which waits for the GPU); up to 75 %
+  (report 22) the main thread not running, where build 42's precaution records no callers. Run 11 also carried the
+  sampler (every thread paused every 2 ms), the slow-frame report, the GPU profile, the timer census, a capture every
+  10 s and full logging; run 12 has none of them.

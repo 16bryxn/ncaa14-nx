@@ -74,7 +74,7 @@ banjo_gpu_no_texture_signs = true
 banjo_gpu_identity_remap = true
 banjo_gpu_index_base_held = true
 banjo_gpu_early_alpha = true
-banjo_cpu_guest_cas_no_barrier = true
+banjo_cpu_guest_cas_no_barrier = false
 kernel_critsec_pcr_owner = true
 thread_signal_skip_idle = true
 banjo_native_partial_resolve_inside = true
@@ -215,3 +215,13 @@ switch_thread_cores = "NCAA swap=0x1,NCAA was swap=0xF"
 switch_thread_priorities = "NCAA swap=0x2E,NCAA was swap=0x3B,NCAA sim=0x3A,NCAA was sim=0x3B"
 banjo_forwarder_program_id = "05EB4072539DB000"
 four_core_mode = true
+
+# ncaa14-nx (2026-12-12, console run 11's crash, docs/findings.md 39): the game's interlocked operations fully ordered
+# on the A57. Relaxed, a lock-free list push (store the node, then publish it with a compare-and-swap) can be seen out
+# of order by another core: a use-after-free like run 11's virtual call through a dead object and findings 21's work
+# item. The Xenon is in order; the A57 is not. Costs some CPU time (run 11 had about half of each frame to spare).
+# deadpool-nx turned the same two keys off for Deadpool.
+blur_guest_cas_relaxed = false
+blur_guest_fences_split = false
+# No 10 s loop line in a release (it only feeds the log).
+ncaa14_loop_report = false

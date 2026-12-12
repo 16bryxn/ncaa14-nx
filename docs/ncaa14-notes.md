@@ -1001,3 +1001,16 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - Emulator nx74 (build 42, profiler and slow-frame report on): loading screens, stopped at 41 s; nx75 (build 42, the
   plain profiler): no frame. No profiler run can be checked in the emulator (finding 38); the console ran the
   sampler in runs 1-9. nx76: build 42 without the profiler keys.
+- Console run 11 (build 42, 2026-12-11 22:58-23:18): crashed about 12 minutes into a game, a virtual call through a
+  dead object in sub_830D8748 (finding 39). Logs in out/console_runs/run11.
+- Release build 1 (2026-12-11 22:54 - 12-12 00:15, app/out/switch-release, log out/switch_build_release_1.log): PGO
+  use, LTO, no built-in game shaders; check_exc_veneers clean. Its shader-tool and emulator checks are still to do.
+- Build 43 (2026-12-12, no codegen rerun; log out/switch_build_pgo_use_8.log): finding 39's guard
+  (ncaa14_bad_call_skip_lrs "830D87B8"), bad calls to stderr, the ordered guest compare-and-swap keys in the built-in
+  defaults, ncaa14_loop_report off there, banjo_show_fps off by default in the code (the user: no FPS counter).
+- College Football Revamped for run 12 (the user, 2026-12-12: "add the modern mod for run 12. ncaa 14 revamped",
+  with the user's own game files where the download was missing): the four downloaded archives (docs/revamped-plan.md)
+  over the stock ones, qkl_fe2ig and qkl_stream stock, the 24 packages (Oregon #1) in dlc/. Emulator test folder
+  sdmc:/switch/ncaa14-revamped-test (hard links into D:\ncaa14\game and ref\revamped; nothing copied), toml
+  out/emu_nx77_revamped.toml (game_data_root and renut_dlc_folder pointed at it). The emulator's user data backed up
+  to out/emu_userdata_backup_renut first (the package headers get installed there).

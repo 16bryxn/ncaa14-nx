@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -62,32 +63,58 @@ REXCVAR_DEFINE_STRING(ncaa14_null_call_skip_lrs, "82A233B8", "Kernel",
                       "logged rather than stopping the game (NCAA's work-item runner, findings 21). Empty: off")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// ncaa14-nx (2026-12-12, console run 11, docs/findings.md 39): sub_830D8748 walks a vector of objects and makes a
+// virtual call (vtable +16) on each, then sets two flag bytes in the object; the call's result is not used. After 12
+// minutes of play one element's vtable slot held no function and the game stopped (InvalidFunctionTrap from lr
+// 830D87B8). At the listed return addresses a call to ANY invalid target is skipped and logged: the caller goes on as
+// if the call had returned. Only for sites whose code after the call uses nothing the call would have produced.
+// 82AAFBF8 (emulator nx78, 2026-12-12): sub_82AAFB80, a game loop thread's run function, calls its loop object's exit
+// hook (vtable +28) last and then returns 0; the object had been destroyed (vtable word 0) as its loop ended at the
+// end of a loading screen. Build 43 has only 830D87B8 built in; run 12's toml lists both.
+REXCVAR_DEFINE_STRING(ncaa14_bad_call_skip_lrs, "830D87B8,82AAFBF8", "Kernel",
+                      "Return addresses (hex, comma-separated) at which a guest call to any invalid or unregistered "
+                      "address is skipped and logged rather than stopping the game (findings 39). Empty: off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+static std::vector<uint32_t> ParseLrList(const std::string& text) {
+  std::vector<uint32_t> out;
+  size_t at = 0;
+  while (at < text.size()) {
+    size_t end = text.find_first_of(",; ", at);
+    if (end == std::string::npos) end = text.size();
+    if (end > at) out.push_back(uint32_t(std::strtoul(text.substr(at, end - at).c_str(), nullptr, 16)));
+    at = end + 1;
+  }
+  return out;
+}
+
 static bool NullCallSkipped(PPCContext& ctx) {
-  if (ctx.last_indirect_target != 0) return false;
-  static const std::vector<uint32_t> lrs = [] {
-    std::vector<uint32_t> out;
-    const std::string text = REXCVAR_GET(ncaa14_null_call_skip_lrs);
-    size_t at = 0;
-    while (at < text.size()) {
-      size_t end = text.find_first_of(",; ", at);
-      if (end == std::string::npos) end = text.size();
-      if (end > at) out.push_back(uint32_t(std::strtoul(text.substr(at, end - at).c_str(), nullptr, 16)));
-      at = end + 1;
-    }
-    return out;
-  }();
+  static const std::vector<uint32_t> null_lrs = ParseLrList(REXCVAR_GET(ncaa14_null_call_skip_lrs));
+  static const std::vector<uint32_t> any_lrs = ParseLrList(REXCVAR_GET(ncaa14_bad_call_skip_lrs));
   const uint32_t lr = uint32_t(ctx.lr);
-  if (std::find(lrs.begin(), lrs.end(), lr) == lrs.end()) return false;
+  const bool null_site = ctx.last_indirect_target == 0 && std::find(null_lrs.begin(), null_lrs.end(), lr) != null_lrs.end();
+  const bool any_site = !null_site && std::find(any_lrs.begin(), any_lrs.end(), lr) != any_lrs.end();
+  if (!null_site && !any_site) return false;
   static std::atomic<uint32_t> count{0};
   const uint32_t n = count.fetch_add(1, std::memory_order_relaxed) + 1;
-  if ((n & (n - 1)) == 0)
-    REXLOG_WARN("[bad call] a call to 0 at lr {:08X} skipped (r31 {:08X}; {} so far; ncaa14_null_call_skip_lrs)", lr,
-                ctx.r31.u32, n);
+  if ((n & (n - 1)) == 0) {
+    REXLOG_WARN("[bad call] a call to {:08X} at lr {:08X} skipped (r3 {:08X} r31 {:08X}; {} so far; {})",
+                ctx.last_indirect_target, lr, ctx.r3.u32, ctx.r31.u32, n,
+                null_site ? "ncaa14_null_call_skip_lrs" : "ncaa14_bad_call_skip_lrs");
+    // With every log off, stderr's last bytes still go into rex_crash.log if the game later stops.
+    std::fprintf(stderr, "[bad call] a call to %08X at lr %08X skipped (r3 %08X r31 %08X; %u so far)\n",
+                 ctx.last_indirect_target, lr, ctx.r3.u32, ctx.r31.u32, n);
+  }
   return true;
 }
 
 static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
   if (NullCallSkipped(ctx)) return;
+  // ncaa14-nx (2026-12-12): also to stderr, whose last bytes go into rex_crash.log with every log off (run 11's crash
+  // report had no target: the logger's line never reached the file before the abort).
+  std::fprintf(stderr, "[bad call] target %08X lr %08X ctr %08X r1 %08X r3 %08X r4 %08X r5 %08X r30 %08X r31 %08X\n",
+               ctx.last_indirect_target, uint32_t(ctx.lr), ctx.ctr.u32, ctx.r1.u32, ctx.r3.u32, ctx.r4.u32,
+               ctx.r5.u32, ctx.r30.u32, ctx.r31.u32);
   static const bool registers = REXCVAR_GET(s4ep2_bad_call_registers);
   if (registers && base) {
     REXLOG_ERROR("[bad call] target {:08X} lr {:08X} ctr {:08X} r1 {:08X} r3 {:08X} r4 {:08X} r5 {:08X} r9 {:08X} "
