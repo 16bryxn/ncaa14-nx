@@ -1,7 +1,7 @@
 ncaa14-nx: NCAA Football 14 on the Nintendo Switch -- installation guide
 =========================================================================
 
-DRAFT (updated 2026-12-12 after console runs 12-14).
+For version 0.1.0 (2026-12-12).
 
 You need
 --------

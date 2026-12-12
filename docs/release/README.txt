@@ -1,7 +1,7 @@
 ncaa14-nx: NCAA Football 14 (Xbox 360, title 454109B6) on the Nintendo Switch
 ==============================================================================
 
-DRAFT (updated 2026-12-12 after console runs 12-14): only the version number is filled in at the release.
+Version 0.1.0 (2026-12-12): the first release. Experimental.
 
 A static recompilation of the Xbox 360 game's code to native ARM code for the Switch, with a Direct3D-level renderer
 on deko3d (the Switch's own graphics API). It is not an emulator: the game's PowerPC code was translated ahead of
