@@ -19,7 +19,7 @@ Writes <out>/deko3d_glsl.bin (default: an "SD_CARD" folder next to this script, 
 SD_CARD/switch/ncaa14-nx/deko3d_glsl.bin). The file is made from the game: it is the player's, never to be shared.
 
 Where the programs are: a "bin" folder next to this script's folder (the release's shader tool: XenosRecomp.exe,
-dxcompiler.dll, dxil.dll, spirv-cross.exe, zstd.exe, shader_common.h), else the repository's build trees.
+dxcompiler.dll, spirv-cross.exe, zstd.exe, shader_common.h), else the repository's build trees.
 Needs Python 3.8+ and nothing else installed (no pip module: tools/xxh3_py.py names the containers).
 """
 import argparse

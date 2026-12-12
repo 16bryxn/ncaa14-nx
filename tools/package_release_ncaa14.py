@@ -53,8 +53,9 @@ SHADER_TOOL_SCRIPTS = ('ncaa14_switch_shaders.py', 'ncaa14_shader_scan.py', 'ren
                        'nullps_shaders.txt', 'skinonce_shaders.txt', 'twinsel_shaders.txt', 'glsl_pass_exclude.txt')
 SHADER_TOOL_BIN = (
     ('XenosRecomp.exe', 'app/out/pc/xenos_recomp/build/XenosRecomp/XenosRecomp.exe'),
+    # DXC v1.10.2611's release binary (byte-identical to dxc_2026_11_26.zip's bin/x64). No dxil.dll (closed source, the
+    # DXIL signer): the tool uses only the SPIR-V, which is the same without it (2026-12-11, three shaders and the table).
     ('dxcompiler.dll', 'app/out/pc/xenos_recomp/build/XenosRecomp/dxcompiler.dll'),
-    ('dxil.dll', 'app/out/pc/xenos_recomp/build/XenosRecomp/dxil.dll'),
     ('shader_common.h', 'app/thirdparty/reblue-XenosRecomp/XenosRecomp/shader_common.h'),
     ('spirv-cross.exe', 'out/deko3d_tools/spirv-cross-build/spirv-cross.exe'),
     ('zstd.exe', r'C:\devkitPro\msys2\clang64\bin\zstd.exe'),
@@ -64,8 +65,12 @@ SHADER_TOOL_BIN = (
 SHADER_TOOL_LICENSES = (
     ('XenosRecomp.txt', 'app/thirdparty/reblue-XenosRecomp/LICENSE.md'),
     ('zstd.txt', 'app/thirdparty/reblue-XenosRecomp/thirdparty/zstd/LICENSE'),
+    # DXC v1.10.2611: the repository's LICENSE.TXT and ThirdPartyNotices.txt at the tag, and the release zip's three.
     ('DirectXShaderCompiler.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENSE.TXT'),
     ('DirectXShaderCompiler-ThirdPartyNotices.txt', 'docs/release/licenses/DirectXShaderCompiler-ThirdPartyNotices.txt'),
+    ('DirectXShaderCompiler-LICENSE-LLVM.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENSE-LLVM.txt'),
+    ('DirectXShaderCompiler-LICENCE-MIT.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENCE-MIT.txt'),
+    ('DirectXShaderCompiler-LICENSE-MS.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENSE-MS.txt'),
     ('SPIRV-Cross.txt', 'docs/release/licenses/SPIRV-Cross-LICENSE.txt'),
 )
 HOME = re.compile(rb'(?i)([A-Z]:[\\/]+Users[\\/]+(?!Public|Default)[A-Za-z0-9._ -]+|/home/[A-Za-z0-9._-]+|'

@@ -184,7 +184,8 @@ banjo_renut_dynamic_docked_high = 1080
 banjo_renut_dynamic_steps = 4
 banjo_renut_dynamic_gpu_ms = 34.5
 banjo_renut_dynamic_up_s = 1.0
-banjo_system_core = 1
+# ncaa14-nx (2026-12-11, the release): core 2, as console runs 7-10 settled (the game's main loop alone on core 0).
+banjo_system_core = 2
 banjo_system_core_compiles = false
 banjo_system_core_uam = false  # port 254: compiles on core 2 (the user, 2026-11-22)
 banjo_system_core_xma = false
@@ -204,3 +205,13 @@ banjo_xma_frame_cache = false
 # NCAA: Renut's record heap at 16 MiB (docs/findings.md 2). At the default 64, guest physical memory runs out after
 # the menus.
 renut_record_heap_mb = 16
+# ncaa14-nx (2026-12-11, the release): the settings console runs 7-10 settled, built in (the test tomls set them too).
+# The game's 30 fps cap in play (the menus as the game paces them), the job system's wait asleep, the main loop alone
+# on core 0 at 0x2E and the simulation one step above the game's other threads. Four cores through the forwarder
+# Sphaira's "Install Forwarder" makes for sdmc:/switch/ncaa14-nx/ncaa14-nx.nro (the player's toml can name another).
+ncaa14_play_frame_cap = 30
+ncaa14_job_wait_block = true
+switch_thread_cores = "NCAA swap=0x1,NCAA was swap=0xF"
+switch_thread_priorities = "NCAA swap=0x2E,NCAA was swap=0x3B,NCAA sim=0x3A,NCAA was sim=0x3B"
+banjo_forwarder_program_id = "05EB4072539DB000"
+four_core_mode = true

@@ -19,5 +19,5 @@ The first start on the Switch then prepares the shaders (a few minutes, once). d
 game: do not share it.
 
 What is in here: bin\ has Renut's shader translator (XenosRecomp, built from this port's source), Microsoft's DirectX
-Shader Compiler (dxcompiler.dll, dxil.dll), SPIRV-Cross and zstd; tools\ has the Python steps from this port's source
+Shader Compiler (dxcompiler.dll), SPIRV-Cross and zstd; tools\ has the Python steps from this port's source
 (tools\ncaa14_switch_shaders.py describes them). licenses\ has their licences.

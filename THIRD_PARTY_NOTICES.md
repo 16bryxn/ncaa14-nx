@@ -100,6 +100,21 @@ consulted as a reference for the disc's 0.0.0.2 image (no code taken). The resol
 idea of rexglue-sdk 3dcc18b (BSD-3-Clause). The Switch NRO has no icon of its own (devkitPro's default); the PC
 build's window icon, `app/icon/app.ico`, is still the base's (Beautiful Katamari's cover artwork, © Bandai Namco).
 
+### The release's shader tool (shader_tool/ of the package)
+
+The PC tool the player runs on their own game files (`tools/ncaa14_switch_shaders.py`) ships these programs in
+`shader_tool/bin`, each with its licence in `shader_tool/licenses`:
+
+| Program | From | License |
+|---|---|---|
+| XenosRecomp.exe | `app/thirdparty/reblue-XenosRecomp`, built for Windows | MIT |
+| dxcompiler.dll | Microsoft's [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) v1.10.2611 release binary, unmodified (no dxil.dll: the tool needs only the SPIR-V) | University of Illinois/NCSA (LLVM) with MIT and Apache-2.0 parts; the release package's Microsoft Software License Terms |
+| spirv-cross.exe | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross), built unmodified | Apache-2.0 |
+| zstd.exe, libzstd.dll | [Zstandard](https://github.com/facebook/zstd) (MSYS2's clang64 build) | BSD-3-Clause (dual GPL-2.0) |
+
+The tool's Python scripts are this repository's (GPL-3.0); `tools/xxh3_py.py` follows the XXH3 algorithm of
+[xxHash](https://github.com/Cyan4973/xxHash) (BSD-2-Clause) in pure Python.
+
 ## Trademarks
 
 NCAA Football 14 is a trademark of Electronic Arts; NCAA is a trademark of the National Collegiate Athletic
