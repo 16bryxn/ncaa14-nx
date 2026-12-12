@@ -6,7 +6,11 @@ package version 2). The console then compiles each shader's default variant behi
 its first start, and the rest of the variants as they are first drawn.
 
     python ncaa14_switch_shaders.py --game <the extracted disc's folder> [--out <folder>] [--keep-work]
+        [--dxc-zip <dxc_2026_11_26.zip>]
 
+0. (the release layout, once) Microsoft's DirectX Shader Compiler, which the tool does not ship: its official release
+   zip (v1.10.2611) downloaded from GitHub, or taken from next to the tool / --dxc-zip; checked by size and SHA-256;
+   only bin/x64/dxcompiler.dll kept (bin/, checked too) with Microsoft's licence texts (licenses/DirectXShaderCompiler/).
 The steps are the build's own (tools/switch_shaders.ps1), on the player's files:
   1. the shader containers of qkl_boot.AST and qkl_misc.AST (tools/ncaa14_shader_scan.py: every zlib stream inflated
      and scanned, to 4 levels; 601 distinct containers on the disc 0.0.0.2), named <vs|ps>_<XXH3_64>.bin;
@@ -19,7 +23,8 @@ Writes <out>/deko3d_glsl.bin (default: an "SD_CARD" folder next to this script, 
 SD_CARD/switch/ncaa14-nx/deko3d_glsl.bin). The file is made from the game: it is the player's, never to be shared.
 
 Where the programs are: a "bin" folder next to this script's folder (the release's shader tool: XenosRecomp.exe,
-dxcompiler.dll, spirv-cross.exe, zstd.exe, shader_common.h), else the repository's build trees.
+spirv-cross.exe, zstd.exe, libzstd.dll, shader_common.h; dxcompiler.dll from step 0), else the repository's build
+trees.
 Needs Python 3.8+ and nothing else installed (no pip module: tools/xxh3_py.py names the containers).
 """
 import argparse
@@ -37,11 +42,25 @@ INSTALLED_TAG = b'renut7-bnxglsl1\0'  # banjo_renut_deko3d.cpp kInstalledTag (16
 EXPECTED = 601  # NCAA Football 14's disc (0.0.0.2): distinct containers in qkl_boot.AST and qkl_misc.AST
 ARCHIVES = ('qkl_boot.AST', 'qkl_misc.AST')
 XEX_SIZE, XEX_SHA1 = 31870976, 'f2d268ae652c92bb5650a7d9c2d227f325a409c7'
+# The DirectX Shader Compiler: not shipped with the tool. Its first run downloads Microsoft's official release (or takes
+# the zip the player downloaded by hand, next to the tool or --dxc-zip), checks it, and keeps only dxcompiler.dll (in
+# bin/, next to XenosRecomp.exe) and Microsoft's licence texts (licenses/DirectXShaderCompiler/).
+DXC_VERSION = 'v1.10.2611'
+DXC_ZIP = 'dxc_2026_11_26.zip'
+DXC_URL = 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/%s/%s' % (DXC_VERSION, DXC_ZIP)
+DXC_PAGE = 'https://github.com/microsoft/DirectXShaderCompiler/releases/tag/%s' % DXC_VERSION
+DXC_ZIP_SIZE, DXC_ZIP_SHA256 = 32522444, 'c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113'
+DXC_DLL_SHA256 = '518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238'  # its bin/x64/dxcompiler.dll
+DXC_LICENSES = ('LICENSE-MS.txt', 'LICENSE-LLVM.txt', 'LICENCE-MIT.txt')
+
+
+def release_layout():
+    return os.path.isfile(os.path.join(ROOT, 'bin', 'XenosRecomp.exe'))
 
 
 def programs():
     b = os.path.join(ROOT, 'bin')
-    if os.path.isfile(os.path.join(b, 'XenosRecomp.exe')):
+    if release_layout():
         return {'xenos': os.path.join(b, 'XenosRecomp.exe'), 'spirv_cross': os.path.join(b, 'spirv-cross.exe'),
                 'zstd': os.path.join(b, 'zstd.exe'), 'common': os.path.join(b, 'shader_common.h')}
     return {'xenos': os.path.join(ROOT, 'app', 'out', 'pc', 'xenos_recomp', 'build', 'XenosRecomp', 'XenosRecomp.exe'),
@@ -52,6 +71,64 @@ def programs():
 
 def say(msg):
     print(time.strftime('%H:%M:%S ') + msg, flush=True)
+
+
+def sha256(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def download_dxc():
+    import urllib.request
+    say('    downloading %s from Microsoft\'s GitHub releases (%.0f MB)' % (DXC_ZIP, DXC_ZIP_SIZE / 1048576))
+    request = urllib.request.Request(DXC_URL, headers={'User-Agent': 'ncaa14-nx-shader-tool'})
+    chunks, got, shown = [], 0, 0
+    with urllib.request.urlopen(request, timeout=60) as r:
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            got += len(chunk)
+            if got - shown >= 8 << 20:
+                shown = got
+                say('    %.0f of %.0f MB' % (got / 1048576, DXC_ZIP_SIZE / 1048576))
+    return b''.join(chunks)
+
+
+def ensure_dxc(zip_arg):
+    """The release layout's dxcompiler.dll (bin/): there and sound, or taken from Microsoft's release zip now."""
+    import io
+    import zipfile
+    dll = os.path.join(ROOT, 'bin', 'dxcompiler.dll')
+    if os.path.isfile(dll) and sha256(open(dll, 'rb').read()) == DXC_DLL_SHA256:
+        return
+    say('0/5 the DirectX Shader Compiler (Microsoft\'s, %s; once, the first time)' % DXC_VERSION)
+    local = zip_arg or os.path.join(ROOT, DXC_ZIP)
+    if os.path.isfile(local):
+        say('    using %s' % local)
+        data = open(local, 'rb').read()
+    else:
+        try:
+            data = download_dxc()
+        except Exception as e:  # noqa: BLE001 (any network failure: the same advice)
+            sys.exit('\nCould not download the DirectX Shader Compiler (%s).\nDownload %s yourself from\n  %s\n'
+                     '(or directly: %s)\nand put it in %s, then run this again.' % (e, DXC_ZIP, DXC_PAGE, DXC_URL, ROOT))
+    if len(data) != DXC_ZIP_SIZE or sha256(data) != DXC_ZIP_SHA256:
+        sys.exit('\n%s is not Microsoft\'s release file %s (%d bytes, SHA-256 %s; expected %d bytes, %s). Download '
+                 'it again from\n  %s' % (local if os.path.isfile(local) else 'The download', DXC_ZIP, len(data),
+                                          sha256(data), DXC_ZIP_SIZE, DXC_ZIP_SHA256, DXC_PAGE))
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        body = z.read('bin/x64/dxcompiler.dll')
+        if sha256(body) != DXC_DLL_SHA256:
+            sys.exit('the release zip\'s dxcompiler.dll is not the expected one')
+        licenses = os.path.join(ROOT, 'licenses', 'DirectXShaderCompiler')
+        os.makedirs(licenses, exist_ok=True)
+        for name in DXC_LICENSES:
+            open(os.path.join(licenses, name), 'wb').write(z.read(name))
+    open(dll + '.part', 'wb').write(body)
+    os.replace(dll + '.part', dll)
+    say('    dxcompiler.dll ready (its licence terms: %s)' % os.path.join(ROOT, 'licenses', 'DirectXShaderCompiler'))
 
 
 def find_ci(folder, name):
@@ -173,6 +250,8 @@ def main():
                                                   'SD_CARD', 'switch', 'ncaa14-nx'))
     ap.add_argument('--work', default='', help='the working folder (default: _ncaa14_shader_work in --out)')
     ap.add_argument('--keep-work', action='store_true')
+    ap.add_argument('--dxc-zip', default='', help='Microsoft\'s %s, downloaded by hand (default: next to the tool, else '
+                                                  'downloaded)' % DXC_ZIP)
     a = ap.parse_args()
     prog = programs()
     for k, p in prog.items():
@@ -184,6 +263,8 @@ def main():
     work = os.path.abspath(a.work or os.path.join(out, '_ncaa14_shader_work'))
     marker = os.path.join(work, '.ncaa14_shader_work')
     archives = check_game(game)
+    if release_layout():
+        ensure_dxc(os.path.abspath(a.dxc_zip) if a.dxc_zip else '')
     if os.path.exists(work):
         if not os.path.isfile(marker):
             sys.exit('%s exists and is not this tool\'s working folder: give another --work' % work)

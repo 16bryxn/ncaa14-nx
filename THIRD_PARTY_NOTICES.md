@@ -98,7 +98,8 @@ This port (2026-12-07 onwards) was cut from [renut_nx_ultimate_base](https://git
 `app/src/cpu/hot`, the tomls, the tools named `ncaa14_*`) is this port's own code (GPL-3.0). NCAAFootball14Recomp was
 consulted as a reference for the disc's 0.0.0.2 image (no code taken). The resolve readbacks' fence order follows the
 idea of rexglue-sdk 3dcc18b (BSD-3-Clause). The Switch NRO has no icon of its own (devkitPro's default); the PC
-build's window icon, `app/icon/app.ico`, is still the base's (Beautiful Katamari's cover artwork, © Bandai Namco).
+build's window icon, `app/icon/app.ico`, is this port's own (2026-12-11, `tools/ncaa14_make_icon.py`: a plain football drawn
+from shapes; it replaced the base's Beautiful Katamari cover art).
 
 ### The release's shader tool (shader_tool/ of the package)
 
@@ -108,11 +109,12 @@ The PC tool the player runs on their own game files (`tools/ncaa14_switch_shader
 | Program | From | License |
 |---|---|---|
 | XenosRecomp.exe | `app/thirdparty/reblue-XenosRecomp`, built for Windows | MIT |
-| dxcompiler.dll | Microsoft's [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) v1.10.2611 release binary, unmodified (no dxil.dll: the tool needs only the SPIR-V) | University of Illinois/NCSA (LLVM) with MIT and Apache-2.0 parts; the release package's Microsoft Software License Terms |
 | spirv-cross.exe | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross), built unmodified | Apache-2.0 |
 | zstd.exe, libzstd.dll | [Zstandard](https://github.com/facebook/zstd) (MSYS2's clang64 build) | BSD-3-Clause (dual GPL-2.0) |
 
-The tool's Python scripts are this repository's (GPL-3.0); `tools/xxh3_py.py` follows the XXH3 algorithm of
+Microsoft's [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) is not shipped: at its first run
+the tool downloads the official v1.10.2611 release from GitHub on the player's PC (checked by SHA-256) and keeps its
+`dxcompiler.dll` with Microsoft's licence texts. The tool's Python scripts are this repository's (GPL-3.0); `tools/xxh3_py.py` follows the XXH3 algorithm of
 [xxHash](https://github.com/Cyan4973/xxHash) (BSD-2-Clause) in pure Python.
 
 ## Trademarks

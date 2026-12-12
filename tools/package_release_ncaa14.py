@@ -10,7 +10,7 @@ Writes out/release/ncaa14-nx-<version>/:
     README.txt, INSTALL.txt                     docs/release/
     LICENSE, THIRD_PARTY_NOTICES.md             the repository's
     shader_tool/                                the PC tool the player runs on their own game folder to make
-                                                deko3d_glsl.bin (Make shaders.bat, tools/, bin/ with XenosRecomp, DXC,
+                                                deko3d_glsl.bin (Make shaders.bat, tools/, bin/ with XenosRecomp,
                                                 SPIRV-Cross and zstd, licenses/)
     source_<commit>.tgz                         git archive of HEAD (no game data, no generated code: the repo has none)
     ncaa14-nx-<version>-debug.elf               the unstripped ELF (crash addresses map to it), beside the package
@@ -42,10 +42,17 @@ GAME_NAMES = re.compile(r'(?i)(\.xex$|\.xexp$|\.ast$|\.sbs$|\.big$|\.iso$|\.xiso
                         r'deko3d_shaders\.bin|pipeline_list\.bin$|(^|/)renut_shader_dump(/|$)|shader_capture|'
                         r'deko3d_variants|(vs|ps)_[0-9a-f]{16}\.bin$|shader_cache_deko3d\.cpp$|'
                         r'deko3d_glsl_switch\.cpp$|prod\.keys|title\.keys|\.nca$|\.nsp$|\.xci$)')
+# Artwork of a game that must not ship (SHA-256): the base's app/icon/app.ico, Beautiful Katamari's cover (replaced
+# 2026-12-11 by tools/ncaa14_make_icon.py's).
+OLD_ARTWORK = {'e0de318d95922a5e662ee8aaf36af3dc1f3663df2d27d3904d74b11965ca2c02'}
 # In the package (not the source, whose sdk has the port's own GLSL): no shader in any compiled or translated form.
 PACKAGE_SHADER_NAMES = re.compile(r'(?i)(\.dksh$|\.spv$|\.glsl$|\.hlsl$|_ncaa14_shader_work)')
+# Nor any part of Microsoft's DirectX Shader Compiler (the shader tool downloads it on the player's PC).
+PACKAGE_DXC_NAMES = re.compile(r'(?i)(dxcompiler\.dll$|dxil\.dll$|dxc\.exe$|dxv\.exe$|dxc_[0-9_]+\.zip$|'
+                               r'DirectXShaderCompiler)')
 # The PC shader tool (tools/ncaa14_switch_shaders.py, run by the player on their own game folder): its scripts, the
-# GLSL passes' lists, and the programs, from where the port's build has them.
+# GLSL passes' lists, and the programs, from where the port's build has them. Microsoft's DirectX Shader Compiler is not
+# among them (2026-12-11, the user's choice): the tool downloads its official release on the player's PC.
 SHADER_TOOL_SCRIPTS = ('ncaa14_switch_shaders.py', 'ncaa14_shader_scan.py', 'renut_shader_dump.py', 'xxh3_py.py',
                        'renut_early_alpha.py', 'early_alpha.py', 'pgr3_no_fallthrough.py',
                        'pgr3_no_fallthrough_hashes.txt', 'deko3d_shaders.py', 'deko3d_glsl.py', 'deko3d_glsl_opt.py',
@@ -53,9 +60,6 @@ SHADER_TOOL_SCRIPTS = ('ncaa14_switch_shaders.py', 'ncaa14_shader_scan.py', 'ren
                        'nullps_shaders.txt', 'skinonce_shaders.txt', 'twinsel_shaders.txt', 'glsl_pass_exclude.txt')
 SHADER_TOOL_BIN = (
     ('XenosRecomp.exe', 'app/out/pc/xenos_recomp/build/XenosRecomp/XenosRecomp.exe'),
-    # DXC v1.10.2611's release binary (byte-identical to dxc_2026_11_26.zip's bin/x64). No dxil.dll (closed source, the
-    # DXIL signer): the tool uses only the SPIR-V, which is the same without it (2026-12-11, three shaders and the table).
-    ('dxcompiler.dll', 'app/out/pc/xenos_recomp/build/XenosRecomp/dxcompiler.dll'),
     ('shader_common.h', 'app/thirdparty/reblue-XenosRecomp/XenosRecomp/shader_common.h'),
     ('spirv-cross.exe', 'out/deko3d_tools/spirv-cross-build/spirv-cross.exe'),
     ('zstd.exe', r'C:\devkitPro\msys2\clang64\bin\zstd.exe'),
@@ -65,12 +69,6 @@ SHADER_TOOL_BIN = (
 SHADER_TOOL_LICENSES = (
     ('XenosRecomp.txt', 'app/thirdparty/reblue-XenosRecomp/LICENSE.md'),
     ('zstd.txt', 'app/thirdparty/reblue-XenosRecomp/thirdparty/zstd/LICENSE'),
-    # DXC v1.10.2611: the repository's LICENSE.TXT and ThirdPartyNotices.txt at the tag, and the release zip's three.
-    ('DirectXShaderCompiler.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENSE.TXT'),
-    ('DirectXShaderCompiler-ThirdPartyNotices.txt', 'docs/release/licenses/DirectXShaderCompiler-ThirdPartyNotices.txt'),
-    ('DirectXShaderCompiler-LICENSE-LLVM.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENSE-LLVM.txt'),
-    ('DirectXShaderCompiler-LICENCE-MIT.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENCE-MIT.txt'),
-    ('DirectXShaderCompiler-LICENSE-MS.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENSE-MS.txt'),
     ('SPIRV-Cross.txt', 'docs/release/licenses/SPIRV-Cross-LICENSE.txt'),
 )
 HOME = re.compile(rb'(?i)([A-Z]:[\\/]+Users[\\/]+(?!Public|Default)[A-Za-z0-9._ -]+|/home/[A-Za-z0-9._-]+|'
@@ -199,6 +197,9 @@ def main():
                 problems.append('source archive: a game file name: %s' % m.name)
             if '/thirdparty/' in m.name:
                 continue
+            if os.path.splitext(m.name)[1].lower() in ('.ico', '.png', '.jpg', '.jpeg', '.bmp', '.icns') and \
+                    hashlib.sha256(t.extractfile(m).read()).hexdigest() in OLD_ARTWORK:
+                problems.append('source archive: the base\'s game artwork (Beautiful Katamari\'s cover): %s' % m.name)
             if os.path.splitext(m.name)[1].lower() in TEXT_EXT and m.size < (8 << 20):
                 personal(t.extractfile(m).read(), 'source:' + m.name, problems, emails=emails)
 
@@ -213,6 +214,8 @@ def main():
                 problems.append('package: an unexpected file: %s' % rel)
             if GAME_NAMES.search(rel) or PACKAGE_SHADER_NAMES.search(rel):
                 problems.append('package: a game file name: %s' % rel)
+            if PACKAGE_DXC_NAMES.search(rel):
+                problems.append('package: Microsoft\'s DirectX Shader Compiler (the tool downloads it): %s' % rel)
             data = open(path, 'rb').read()
             if data[:4] == b'BDKG':
                 problems.append('package: a shader package (BDKG): %s' % rel)

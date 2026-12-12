@@ -36,7 +36,8 @@ The package has no shader of the game in it. The shader_tool folder makes them f
    Redistributable (x64), if they are not on the PC already.
 2. Double-click shader_tool\Make shaders.bat and give it your extracted game's folder (the one with default.xex and
    the qkl_*.AST archives), or drag that folder onto the .bat. It takes a few minutes and should say "601 shader
-   containers" and "done".
+   containers" and "done". The first time, it downloads Microsoft's DirectX Shader Compiler (31 MB, from Microsoft's
+   GitHub page), so be online; offline, see shader_tool\README.txt.
 3. Copy the file it made, shader_tool\SD_CARD\switch\ncaa14-nx\deko3d_glsl.bin, to sdmc:/switch/ncaa14-nx/ (beside
    ncaa14-nx.nro).
 
