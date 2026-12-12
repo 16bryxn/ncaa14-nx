@@ -10,7 +10,7 @@ any byte of an entry). Files are memory-mapped, read only; nothing is written bu
 compression (the image also names refpack "chunkref" and "lzx") are not seen: the per-file "other" count is the bytes no
 zlib stream covered in files that look compressed.
 
-Needs the xxhash module (user site-packages): run without -I.
+Uses the xxhash module when it is installed, else tools/xxh3_py.py (the same names).
   python tools/ncaa14_shader_scan.py --game D:/ncaa14/game --image out/renut_image.bin --out out/renut_shader_dump
 """
 import argparse
@@ -23,7 +23,16 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from renut_shader_dump import find_shader_headers  # noqa: E402
-import xxhash  # noqa: E402
+try:
+    import xxhash
+except ImportError:  # ncaa14-nx (2026-12-11): the player's shader tool runs on a stock Python (tools/xxh3_py.py)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import xxh3_py
+
+    class xxhash:  # noqa: N801 (the module's name, as the code below uses it)
+        @staticmethod
+        def xxh3_64_hexdigest(b):
+            return '%016x' % xxh3_py.xxh3_64(b)
 
 ZHDR = re.compile(rb'\x78[\x01\x5e\x9c\xda]')
 STEP = 1 << 20

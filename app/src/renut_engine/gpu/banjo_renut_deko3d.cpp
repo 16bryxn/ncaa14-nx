@@ -188,6 +188,13 @@ REXCVAR_DEFINE_BOOL(lo_deko3d_relaxed_descriptor_counters, true, "Banjo/Enhancem
 // listed variants made ready behind a progress screen"; the tester's console: "prepared before the game: 1639 variants of
 // 572 shaders in 1.6 s; 0 compiled on the console"): PrepareListedVariants below. A file name next to the NRO, empty for
 // none. Not deko3d_variants.txt by default: banjo_deko3d_variant_log appends its own lines to that name.
+// ncaa14-nx (2026-12-11, the release's shader step): see PrepareListedVariants.
+REXCVAR_DEFINE_BOOL(ncaa14_prepare_package_shaders, true, "Banjo/Renut",
+                    "deko3d renderer: with no s4ep2_prepare_shaders_list and the installed package (deko3d_glsl.bin, "
+                    "version 2) beside the NRO, every shader in it gets its default variant ready before the game "
+                    "draws, behind the \"Preparing shaders\" screen (compiled at the first start, read from "
+                    "deko3d_shaders.bin later). false: they compile as they are first drawn")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(s4ep2_prepare_shaders_list, "", "Banjo/Renut",
                       "deko3d renderer: a file next to the NRO (tools/deko3d_variant_cache.py --export-variants) whose "
                       "every shader variant is read from deko3d_shaders.bin or compiled before the game draws, behind a "
@@ -801,6 +808,24 @@ void LoadCache() {
 
 bool PackageAvailable() { return OpenInstalled().ok || Open().ok; }
 
+// ncaa14-nx (2026-12-11, the release): see the header.
+std::string ReleasePackageProblem() {
+  if (g_shaderCacheEntryCount != 0 || OpenInstalled().ok)
+    return {};
+  const std::string path = NextToExecutable("deko3d_glsl.bin").string();
+  if (FILE *f = std::fopen(path.c_str(), "rb")) {
+    std::fclose(f);
+    return fmt::format("{} is not one this version of ncaa14-nx reads: made by another version's shader tool, or "
+                       "copied only in part.\n\nMake it again from your own game files with this release's shader "
+                       "tool (shader_tool\\Make shaders.bat on a Windows PC), and copy it over the old one. See "
+                       "INSTALL.txt, \"The shaders\".", path);
+  }
+  return fmt::format("The game's shaders are missing: {} is not there.\n\nThis package has no shader of the game in "
+                     "it. Make the file from your own game files with the package's shader tool (shader_tool\\Make "
+                     "shaders.bat on a Windows PC), and copy it to sdmc:/switch/ncaa14-nx/, beside ncaa14-nx.nro. See "
+                     "INSTALL.txt, \"The shaders\".", path);
+}
+
 bool InstalledShaderTable(std::vector<ShaderCacheEntry> &entries, std::vector<ShaderVertexInput> &inputs,
                           std::vector<ShaderLiteral> &literals) {
   InstalledPackage &p = OpenInstalled();
@@ -1345,23 +1370,41 @@ void PrepareListedVariants() {
   static std::atomic<bool> ran{false};
   if (ran.exchange(true))
     return;  // once: a game may make a second device (D3D's no-hardware one)
-  const std::string name = REXCVAR_GET(s4ep2_prepare_shaders_list);
-  if (name.empty())
-    return;
+  std::string name = REXCVAR_GET(s4ep2_prepare_shaders_list);
   ShaderPrepProgress &prog = ShaderPrep();
-  const std::string path = NextToExecutable(name).string();
-  std::ifstream in(path);
-  if (!in) {
-    REXLOG_INFO("[shader prep] no {}: no shaders prepared before the game (they compile as they are first drawn)", path);
-    return;
-  }
   struct Line {
     uint64_t hash = 0;
     std::vector<plume::RenderSpecConstant> constants;
   };
   std::vector<Line> lines;
+  // ncaa14-nx (2026-12-11, the release's shader step; ncaa14_prepare_package_shaders): with no list given and the
+  // player's package beside the NRO (version 2, made on their PC from their own game files), every shader in it gets
+  // its default variant prepared (every constant at its default: the generic variant that draws while a specialised
+  // one compiles): read from deko3d_shaders.bin when it has it, else compiled now and saved there. The first start
+  // compiles them all behind the screen; later starts read them back. No list of the game's is shipped.
+  static const bool package_shaders = REXCVAR_GET(ncaa14_prepare_package_shaders);
+  if (name.empty() && package_shaders) {
+    InstalledPackage &installed = OpenInstalled();
+    if (!installed.ok)
+      return;
+    for (const PackageEntry &e : installed.entries)
+      lines.push_back(Line{e.hash, {}});
+    name = "the installed package's default variants";
+  }
+  if (name.empty())
+    return;
+  const std::string path = lines.empty() ? NextToExecutable(name).string() : name;
+  std::ifstream in;
+  if (lines.empty()) {
+    in.open(path);
+    if (!in) {
+      REXLOG_INFO("[shader prep] no {}: no shaders prepared before the game (they compile as they are first drawn)",
+                  path);
+      return;
+    }
+  }
   std::string text;
-  while (std::getline(in, text)) {
+  while (in.is_open() && std::getline(in, text)) {
     // "<vs|ps>_<16 hex> <id>=<value>,<id>=<value>" (the constants may be absent: the default variant)
     if (text.size() < 19 || (text.compare(0, 3, "vs_") != 0 && text.compare(0, 3, "ps_") != 0))
       continue;

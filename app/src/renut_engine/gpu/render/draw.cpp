@@ -20571,6 +20571,12 @@ struct RectReadback {
 };
 constexpr u64 kRectReadbackBytes = 48ull << 20;  // a frame's readbacks (the field: 8 MB a level 0)
 std::vector<RectReadback> g_rect_readbacks[kFramesInFlight];
+// ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async): each readback queued is numbered; a slot's last number, and the
+// highest installed (slots install oldest first, so every lower number is in too). A fence after some readbacks waits
+// for the last number queued before it (backend/render_thread.cpp QueueFenceCompletion).
+std::atomic<uint64_t> g_rect_queued_serial{0}, g_rect_installed_serial{0};
+uint64_t g_rect_slot_serial[kFramesInFlight] = {};
+uint64_t g_rect_fences_held = 0, g_rect_held_settles_wait = 0, g_rect_held_settles_idle = 0;
 plume::RenderBuffer *g_rect_readback_buffer[kFramesInFlight] = {};  // kept until exit
 u64 g_rect_readback_used[kFramesInFlight] = {};
 uint64_t g_rect_readbacks_done = 0, g_rect_readbacks_screen = 0, g_rect_readbacks_streak = 0, g_rect_readbacks_full = 0;
@@ -20756,6 +20762,7 @@ void QueueRectReadbackLocked(VideoState &s, HostTexture *dest, u32 level, i32 x,
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
   g_bound.framebuffer = nullptr;  // the copy ends any render pass
   g_rect_readbacks[s.frame].push_back(r);
+  g_rect_slot_serial[s.frame] = g_rect_queued_serial.fetch_add(1) + 1;  // ncaa14-nx (2026-12-11)
 }
 // ncaa14-nx (2026-12-08, console run 1: the install was 20 % of the render thread in the readback bursts): a rect's
 // texels into guest memory. The value of each: red and blue exchanged where the view exchanges them, then the fetch's
@@ -20882,7 +20889,7 @@ void VerifyRectReadback(const u8 *src, const RectReadback &r, const u8 *guest, b
 // In the list's order (the resolves'): a later rect over an earlier one lands last, as on the console.
 uint64_t g_rect_bytes_frame = 0;  // installed since the last frame's end (a fence's settle installs some early)
 uint64_t g_rect_fence_settles = 0;
-// frame_end: the slot's frame is done (its regular completion); false: a fence's settle (SettleReadbacksForFence).
+// frame_end: the slot's frame is done (its regular completion); false: a fence's settle (ReadbackSerialForFence, SettleReadbacksForHeldFences).
 // ncaa14_post_dest_zero's source: zero texels, grown to the largest rect asked for.
 const u8 *RectZeroTexels(u64 bytes) {
   static std::vector<u8> zeros;
@@ -20912,12 +20919,14 @@ void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
       if (g_rect_bytes_window || g_rect_readbacks_done)
         RGPU_INFO("[renut] resolve readback bytes: {:.2f} MB in the last 10 s ({} frames, {:.1f} KB a frame), the "
                   "most in a frame {:.2f} MB; the game so far {:.2f} MB in {} rects over {} frames of {}; {} "
-                  "fence waits for them (ncaa14_resolve_readback); installing them {:.1f} ms in the last 10 s, the most "
-                  "in a frame {:.2f} ms; colour hand-overs refused for them {}{}", double(g_rect_bytes_window) / 1048576.0, g_rect_frames_window,
+                  "fence waits for them (ncaa14_resolve_readback); {} fences held for them, {} installed early for a "
+                  "waiting thread, {} for the idle render thread (ncaa14_fence_readbacks_async); installing them {:.1f} "
+                  "ms in the last 10 s, the most in a frame {:.2f} ms; colour hand-overs refused for them {}{}", double(g_rect_bytes_window) / 1048576.0, g_rect_frames_window,
                   g_rect_frames_window ? double(g_rect_bytes_window) / 1024.0 / double(g_rect_frames_window) : 0.0,
                   double(g_rect_bytes_frame_max) / 1048576.0, double(g_rect_bytes_total) / 1048576.0,
                   g_rect_readbacks_done + list.size(), g_rect_frames_with_readback, g_readback_frames,
-                  g_rect_fence_settles, double(g_rect_install_ns_window) / 1e6,
+                  g_rect_fence_settles, g_rect_fences_held, g_rect_held_settles_wait, g_rect_held_settles_idle,
+                  double(g_rect_install_ns_window) / 1e6,
                   double(g_rect_install_ns_frame_max) / 1e6, g_rect_handover_refused,
                   RectReadbackVerifyOn() ? fmt::format("; verify: {} texels checked, {} differ", g_rect_verify_texels,
                                                        g_rect_verify_bad)
@@ -20985,6 +20994,11 @@ void CompleteRectReadbacksLocked(uint32_t slot, bool frame_end = true) {
   }
   list.clear();
   g_rect_readback_used[slot] = 0;
+  // ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async): the fences held for these are written now.
+  if (g_rect_slot_serial[slot] > g_rect_installed_serial.load()) {
+    g_rect_installed_serial.store(g_rect_slot_serial[slot]);
+    render_thread::ReleaseReadbackFences();
+  }
 }
 
 bool ReadbackDestination(const HostTexture *dest) {
@@ -21074,6 +21088,7 @@ void QueueRectZeroLocked(VideoState &s, HostTexture *dest, u32 level, i32 x, i32
   r.row_texels = (w + 63) & ~63u;
   r.zero = true;
   g_rect_readbacks[s.frame].push_back(r);
+  g_rect_slot_serial[s.frame] = g_rect_queued_serial.fetch_add(1) + 1;  // ncaa14-nx (2026-12-11)
 }
 void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level, i32 x, i32 y,
                                 u32 w, u32 h, const HostSurface *source = nullptr) {
@@ -21299,7 +21314,7 @@ void CompleteMemExportsLocked(uint32_t slot) {
   ++g_flush_serial;
 }
 
-// ncaa14-nx (2026-12-08, ncaa14_fence_waits_readbacks): see SettleReadbacksForFence. The readbacks pending in the
+// ncaa14-nx (2026-12-08, ncaa14_fence_waits_readbacks): see ReadbackSerialForFence. The readbacks pending in the
 // slots, oldest first (a later rect over an earlier one lands last), installed now: the current slot's after its open
 // list is submitted and played, an older one's after its fence.
 bool SettleRectReadbacksLocked(VideoState &s) {
@@ -21335,12 +21350,43 @@ REXCVAR_DEFINE_BOOL(ncaa14_fence_waits_readbacks, true, "Banjo/Renut",
                     "memory (a GPU wait while some are pending), as on the console, where the CPU reads them once "
                     "the fence has passed (NCAA's uniform numbers). false: they land a frame or two later")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-void SettleReadbacksForFence() {
+// ncaa14-nx (2026-12-11, run 10's stutters: a quarter of the long frames waited for a fence, in windows of 56 ms GPU
+// frames and 200-340 MB of readbacks a 10 s): the settle above, at every fence while readbacks were pending, made the
+// render thread submit its open list and wait for the GPU there, mid-frame: the GPU then idled while the render thread
+// recorded the rest, and every item behind the fence waited too. Async, the fence itself waits for its readbacks (in
+// render_thread.cpp's pending fences, in order, with the callbacks they already waited for): they land at their
+// frame's regular completion and the fence is written then, while the render thread goes on recording; a thread that
+// waits for a fence while one is held (BlockOnFence) queues the settle (the old wait, behind the work already queued),
+// and so does the render thread when it has no work for 4 ms. The same bytes land before the same fence word; only the
+// moment changes. false: the settle at every fence, as before.
+REXCVAR_DEFINE_BOOL(ncaa14_fence_readbacks_async, true, "Banjo/Renut",
+                    "ncaa14-nx: with ncaa14_fence_waits_readbacks, a fence after resolve readbacks waits for them "
+                    "without the render thread waiting for the GPU (they land at their frame's end, or at once when "
+                    "a thread waits for a fence). false: the render thread installs them at the fence (a GPU wait)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t ReadbackSerialForFence() {
   static const bool on = REXCVAR_GET(ncaa14_fence_waits_readbacks);
+  static const bool async = REXCVAR_GET(ncaa14_fence_readbacks_async);
   if (!on)
-    return;
+    return 0;
+  if (!async) {
+    std::lock_guard lock(State().mutex);
+    detail::SettleRectReadbacksLocked(State());
+    return 0;
+  }
+  const uint64_t queued = detail::g_rect_queued_serial.load();
+  if (queued <= detail::g_rect_installed_serial.load())
+    return 0;
+  ++detail::g_rect_fences_held;
+  return queued;
+}
+uint64_t RectReadbacksInstalled() {
+  return detail::g_rect_installed_serial.load();
+}
+void SettleReadbacksForHeldFences(int why) {
   std::lock_guard lock(State().mutex);
-  detail::SettleRectReadbacksLocked(State());
+  if (detail::SettleRectReadbacksLocked(State()))
+    ++(why == 2 ? detail::g_rect_held_settles_idle : detail::g_rect_held_settles_wait);
 }
 // ncaa14-nx (2026-12-08, the race test; hooks/draw.cpp D3DDevice_Resolve_hook, ncaa14_resolve_waits_readback): every
 // pending rect readback installed now, whatever ncaa14_fence_waits_readbacks says. Render thread.

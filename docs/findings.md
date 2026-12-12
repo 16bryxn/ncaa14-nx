@@ -1227,3 +1227,26 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   0.0.0.2). Any other file stops the start with the system error dialog, which says what was found and what to do;
   false starts anyway. A stand-in alone (default.xex.lz4b) is not checked (logged). It logs the time taken (expected
   about 0.4 s from the SD card).
+
+## 38. The CPU sampler stops the game in Ryujinx (any form); run 11's profiler is for the console only
+
+- **Tag:** BASE (app/src/profiler/cpu_profiler_switch.cpp: a test-method limit, not a game bug).
+  **Status:** 2026-12-11. Build 42 keeps a precaution in the slow-frame report (below).
+- **Seen:** emulator run nx71 (build 41, run 11's toml with banjo_cpu_profiler = true and banjo_slow_frame_profile_ms
+  = 50) never drew a frame: the capture thread logged "no game image" for 13 minutes. The 30 Hz simulation loop
+  stepped idle; the render thread's last item was the first colour resolve.
+- **Not the readbacks:** nx72, the same with ncaa14_fence_readbacks_async = false, hung the same way (with no readback
+  queued, the async code behaves as the old code anyway). nx73, nx71 without the two profiler keys (async on): menu
+  at 90 s, Exhibition, still running at 300 s; 128 fences held for readbacks, 47 installed early for a waiting
+  thread, 13 for the idle render thread.
+- **The sampler, in any form:** the sampler pauses each thread it samples (svcSetThreadActivity Paused,
+  svcGetThreadContext3, Runnable); in Ryujinx a thread paused while blocked in a wait does not run again. With the
+  slow-frame report the main thread is paused at every sample even when waiting, so nx71 hung at its first frames.
+  Build 42 (nx74: slow-frame report on, the precaution in) drew the loading screens and stopped at 41 s; nx75 (build
+  42, the plain profiler, no slow-frame report) drew nothing. So no profiler run can be checked in the emulator.
+  The console ran the same sampler in runs 1-9 with no hang, so run 11 keeps it on.
+- **The precaution (build 42):** a frame thread that has not run since the last sample is counted as a waiting sample
+  without being paused (no callers for it). The slow-frame report keeps the main thread's running samples in slow
+  frames, the part finding 36's 66 % (long frames with no renderer wait) needs; it loses where it waits. The
+  slow-frame report had never run in this port, so the console keeps only the pauses it ran in runs 1-9. Restoring the
+  wait callers is one line, for a later run if the waits need them.

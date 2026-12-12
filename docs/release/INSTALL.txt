@@ -1,8 +1,7 @@
 ncaa14-nx: NCAA Football 14 on the Nintendo Switch -- installation guide
 =========================================================================
 
-DRAFT (2026-12-11). Two parts are marked [OPEN]: the shader files and the optional packing step. They are settled
-before the release.
+DRAFT (2026-12-11). The parts marked [OPEN] are settled before the release.
 
 You need
 --------
@@ -27,8 +26,22 @@ sdmc:/switch/ncaa14-nx/game_root/        your game files: default.xex, qkl_boot.
                                          qkl_interface.AST, qkl_misc.AST, qkl_stream.AST, data\ (and the rest of the
                                          disc's files as they are)
 
-[OPEN] The shader files: how the game's shaders reach the console for the release (made from your own files on a PC,
-or another way) is not settled yet; this section will say what to run and where its files go.
+sdmc:/switch/ncaa14-nx/deko3d_glsl.bin   the game's shaders, made on your PC from your own game files (next section)
+
+The shaders (once, on a Windows PC)
+-----------------------------------
+The package has no shader of the game in it. The shader_tool folder makes them from your own extracted game:
+
+1. Install Python 3 (python.org; tick "Add python.exe to PATH") and the Microsoft Visual C++ 2015-2022
+   Redistributable (x64), if they are not on the PC already.
+2. Double-click shader_tool\Make shaders.bat and give it your extracted game's folder (the one with default.xex and
+   the qkl_*.AST archives), or drag that folder onto the .bat. It takes a few minutes and should say "601 shader
+   containers" and "done".
+3. Copy the file it made, shader_tool\SD_CARD\switch\ncaa14-nx\deko3d_glsl.bin, to sdmc:/switch/ncaa14-nx/ (beside
+   ncaa14-nx.nro).
+
+The file is made from your game: keep it to yourself, like the game files. Without it the game has nothing to draw
+with and stops at start. Make it again only if a new version of the port says so.
 
 Launching (important: use a forwarder)
 --------------------------------------
@@ -47,9 +60,10 @@ Holding R while starting a retail game (title takeover) also works, on three cor
 
 The first start
 ---------------
-- The first start checks default.xex (about half a second) and builds the shader cache as it meets new shaders: the
-  first minutes, and each new stadium, time of day and weather the first time, can stutter briefly. Later starts reuse
-  the cache.
+- The first launch takes a few minutes to prepare shaders (a "Preparing shaders" screen), after a check of
+  default.xex (about a second). Later starts reuse what it prepared.
+- Shader variants the game meets only during play are still compiled the first time they appear: the first minutes,
+  and each new stadium, time of day and weather the first time, can stutter briefly. They are cached too.
 - Saves, settings and the shader cache are kept under sdmc:/switch/ncaa14-nx/ ([OPEN] the exact save folder, to be
   checked on the console before the release). Keep that folder when you update the port: replace only the .nro.
 

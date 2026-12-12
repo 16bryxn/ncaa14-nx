@@ -62,6 +62,25 @@ def strip_spirv(text):
     return text
 
 
+EMPTY_TABLE = """#include "shader_cache.h"
+// ncaa14-nx (2026-12-11, tools/renut_release_shaders.py --empty-table): the release NRO's shader table, empty. Every
+// game shader, its GLSL and its numbers, comes from the player's deko3d_glsl.bin (version 2, made on their PC from
+// their own game files by tools/ncaa14_switch_shaders.py): nothing of the game's shaders is built in. One zeroed entry
+// each (C++ has no empty arrays); the counts are 0.
+ShaderCacheEntry g_shaderCacheEntries[] = { {} };
+ShaderVertexInput g_shaderVertexInputs[] = { {} };
+ShaderLiteral g_shaderLiterals[] = { {} };
+const uint8_t g_compressedDxilCache[] = {0};
+const size_t g_dxilCacheCompressedSize = 0;
+const size_t g_dxilCacheDecompressedSize = 0;
+const uint8_t g_compressedSpirvCache[] = {0};  // no SPIR-V (deko3d reads none)
+const size_t g_spirvCacheCompressedSize = 0;
+const size_t g_spirvCacheDecompressedSize = 0;
+const size_t g_shaderCacheEntryCount = 0;
+extern const uint32_t g_shaderCacheLayout = 7;
+"""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--glsl', default=os.path.join(ROOT, 'out', 'deko3d_shaders', 'glsl_opt'))
@@ -71,7 +90,19 @@ def main():
     # them): a JSON file whose "nro_shaders" lists them by name (tools/ssasr_shader_records.py). They are built into the
     # NRO as a raw package (no dictionary: the installer's page reads them out of the NRO for their variants).
     ap.add_argument('--keep', default='', help='records JSON with "nro_shaders" (built into the NRO)')
+    # ncaa14-nx (2026-12-11): no game shader and no shader table in the NRO at all; the player's version 2 package has
+    # both (the release's rule: nothing made from the game's files is distributed).
+    ap.add_argument('--empty-table', action='store_true', help='write an empty shader table and no package, then stop')
     a = ap.parse_args()
+    if a.empty_table:
+        os.makedirs(a.out, exist_ok=True)
+        for stale in ('deko3d_glsl_switch.cpp', 'deko3d_glsl.bin'):
+            if os.path.exists(os.path.join(a.out, stale)):
+                os.remove(os.path.join(a.out, stale))
+        with open(os.path.join(a.out, 'shader_cache_switch.cpp'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(EMPTY_TABLE)
+        print(f'renut_release_shaders: an empty shader table, no shader built in -> {a.out}')
+        return
     names = sorted(f for f in os.listdir(a.glsl) if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', f))
     if not names:
         sys.exit(f'renut_release_shaders: no shaders in {a.glsl}')

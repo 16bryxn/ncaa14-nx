@@ -56,6 +56,10 @@ void QueuePrefetchedPlain(const void *prefetch0, const void *prefetch1, void (*f
 // to the fence, and the game may free what they use once it has passed.
 void QueueFenceCompletion(u32 completion_va, u32 fence, uint64_t after_callback);
 
+// ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async): the resolve readbacks numbered up to some count are in guest
+// memory (render/draw.cpp CompleteRectReadbacksLocked): the fences held for them are written now, in order.
+void ReleaseReadbackFences();
+
 // ssasr-nx (2026-11-27, the thread batch T1; ssasr_submit_worker): the submit worker. On, every push from a thread
 // other than the render thread goes through it in order. QueuePrefetchedPlainPre is QueuePrefetchedPlain with a 'pre'
 // the worker runs on 'arg' before handing the item on (on the pushing thread when the worker is off).

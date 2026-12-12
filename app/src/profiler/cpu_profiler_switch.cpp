@@ -534,6 +534,16 @@ namespace
                     thread.idleSamples++;
                     if (!frameThread)
                         continue;
+                    // ncaa14-nx (2026-12-11, emulator runs nx71-nx73): a waiting frame thread is counted as waiting,
+                    // not paused: the pause and resume of a thread blocked in a wait lost its wake in Ryujinx (the
+                    // main thread never woke after its first frame: no frame drawn, the game hung at start). The
+                    // slow-frame report keeps where the thread ran; its waits are counted, without their callers.
+                    FrameSample& sample = g_frameSamples[g_frameSamplesWritten++ % FRAME_SAMPLES];
+                    sample.tick = armGetSystemTick();
+                    sample.pc = 0;
+                    memset(sample.chain, 0, sizeof(sample.chain));
+                    sample.running = false;
+                    continue;
                 }
                 thread.sampleTicks = ticks;
 

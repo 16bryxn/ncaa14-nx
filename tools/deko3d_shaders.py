@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deko3d_glsl  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPIRV_CROSS = os.path.join(ROOT, 'out', 'deko3d_tools', 'spirv-cross-build', 'spirv-cross.exe')
+# ncaa14-nx (2026-12-11): NCAA14_SPIRV_CROSS names another (the player's shader tool, tools/ncaa14_switch_shaders.py).
+SPIRV_CROSS = os.environ.get('NCAA14_SPIRV_CROSS') or os.path.join(ROOT, 'out', 'deko3d_tools', 'spirv-cross-build', 'spirv-cross.exe')
 UAM = os.path.join(ROOT, 'out', 'deko3d_tools', 'uam-build', 'uam.exe')
 NO_UAM = False
 UAM_TIMEOUT = 0  # renut-ultimate: none unless --uam-timeout (ssasr-nx used 120)

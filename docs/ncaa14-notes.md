@@ -992,3 +992,12 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - Build 41 (2026-12-11, post_codegen 15 at 20:03): the fences wait for their readbacks without the render thread
   (ncaa14_fence_readbacks_async), the particle guard and lock removed, finding 35's six copies off, the default.xex
   check (ncaa14_xex_check) (finding 37). Log out/switch_build_pgo_use_6.log; emulator boot nx71 (out/emu_nx71.toml).
+- Emulator nx71 (build 41, run 11's toml) hung before its first frame; nx72 (async off) the same; nx73 (no profiler
+  keys) menu at 90 s, Exhibition, running at 300 s, 128 fences held for readbacks (47 installed early for a waiting
+  thread, 13 for the idle render thread). The CPU sampler stops the game in Ryujinx (finding 38).
+- Build 42 (2026-12-11, no codegen rerun): finding 38's fix (a waiting frame thread counted, not paused); the release
+  NRO stops with a message when deko3d_glsl.bin is missing or not this build's (banjo_renut_deko3d.cpp
+  ReleasePackageProblem, renut_app.h); ncaa14_keys.cpp StopWithMessage. Log out/switch_build_pgo_use_7.log.
+- Emulator nx74 (build 42, profiler and slow-frame report on): loading screens, stopped at 41 s; nx75 (build 42, the
+  plain profiler): no frame. No profiler run can be checked in the emulator (finding 38); the console ran the
+  sampler in runs 1-9. nx76: build 42 without the profiler keys.

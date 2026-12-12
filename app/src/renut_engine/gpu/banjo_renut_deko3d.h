@@ -22,6 +22,10 @@ namespace banjo::renut_gpu::deko3d {
 // Whether there are game shaders: the installer's package next to the NRO (deko3d_glsl.bin, made from the player's
 // files by banjo-nx-installer) or the NRO's own (Switch builds made with one).
 bool PackageAvailable();
+// ncaa14-nx (2026-12-11, the release): a build with no shader table of its own (BANJO_RENUT_RELEASE_SHADERS) needs the
+// player's deko3d_glsl.bin (version 2, tools/ncaa14_switch_shaders.py): empty when it is there and sound (or the
+// build has its own table), else the message for the player (missing, or not this build's).
+std::string ReleasePackageProblem();
 
 // banjo-nx (2026-10-22): the shader table (shader_cache.h) of the shaders in the installer's package, offsets into
 // inputs and literals; false without one. Renut's FindShaderEntry merges it with the NRO's own table.

@@ -52,6 +52,17 @@ void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur
 #include <string>
 #include <thread>
 
+namespace ncaa14 {  // ncaa14_keys.cpp: the default.xex check
+std::string CheckDefaultXex(const std::filesystem::path& game_root);
+[[noreturn]] void StopForXex(const std::string& message);
+[[noreturn]] void StopWithMessage(const char* title, const std::string& message);
+}  // namespace ncaa14
+#if REX_PLATFORM_SWITCH && BANJO_RENUT_RENDERER
+namespace banjo::renut_gpu::deko3d {
+std::string ReleasePackageProblem();  // banjo_renut_deko3d.cpp: the release's deko3d_glsl.bin missing or not this build's
+}  // namespace banjo::renut_gpu::deko3d
+#endif
+
 REXCVAR_DECLARE(bool, banjo_show_fps);  // banjo-nx (2026-10-21): profiler/profiler.cpp
 REXCVAR_DECLARE(bool, switch_apm_on_thread);  // port 395 (Gears-NX): main.cpp
 REXCVAR_DECLARE(bool, banjo_diag_runtime_census);  // cpu/banjo_codegen_checks.cpp
@@ -260,6 +271,22 @@ public:
 #else
     void StartRenutRenderer() {}
 #endif
+
+    // ncaa14-nx (2026-12-11, the release): the default.xex check (ncaa14_keys.cpp, ncaa14_xex_check), before the
+    // game runs: a different default.xex stops the start with a message. And the release NRO (no shader of the game
+    // in it): without the player's deko3d_glsl.bin, or with one of another version, a message too, not a black screen.
+    void OnPostLoadXexImage() override {
+        const std::string bad = ncaa14::CheckDefaultXex(game_data_root());
+        if (!bad.empty()) ncaa14::StopForXex(bad);
+#if REX_PLATFORM_SWITCH && BANJO_RENUT_RENDERER
+        if (banjo::renut_gpu::Active()) {
+            const std::string shaders = banjo::renut_gpu::deko3d::ReleasePackageProblem();
+            if (!shaders.empty())
+                ncaa14::StopWithMessage("The game's shaders (deko3d_glsl.bin) are missing or not this version's "
+                                        "(see the details).", shaders);
+        }
+#endif
+    }
 
     void OnPostSetup() override {
         REXLOG_INFO("[build] {}", RexAppBuildStamp());  // port 193 (TFU-nx's): ties this log to its build

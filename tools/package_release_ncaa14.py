@@ -9,13 +9,18 @@ Writes out/release/ncaa14-nx-<version>/:
     COPY_TO_SD/switch/ncaa14-nx/ncaa14.toml     the player's settings (--toml)
     README.txt, INSTALL.txt                     docs/release/
     LICENSE, THIRD_PARTY_NOTICES.md             the repository's
+    shader_tool/                                the PC tool the player runs on their own game folder to make
+                                                deko3d_glsl.bin (Make shaders.bat, tools/, bin/ with XenosRecomp, DXC,
+                                                SPIRV-Cross and zstd, licenses/)
     source_<commit>.tgz                         git archive of HEAD (no game data, no generated code: the repo has none)
     ncaa14-nx-<version>-debug.elf               the unstripped ELF (crash addresses map to it), beside the package
     SHA256SUMS.txt
 and checks, failing the package on any:
     - the working tree is clean (the source archive is the build's commit) and the NRO is newer than HEAD's commit;
     - the build folder's CMakeCache: in-place copies on, no guard forms, PGO use, LTO on; and no game shader built into
-      the NRO (BANJO_RENUT_RELEASE_SHADERS=ON) unless --allow-embedded-shaders;
+      the NRO (BANJO_RENUT_RELEASE_SHADERS=ON, the empty table of renut_release_shaders.py --empty-table, no GLSL
+      package) unless --allow-embedded-shaders;
+    - the shader tool complete, its programs' licences included;
     - no file of the game (by name and extension) in the package or the source archive, and only the expected files;
     - no personal detail in any text file, the source archive's files or the NRO's strings: home folders
       (C:\\Users\\..., /home/...), e-mail addresses other than GitHub noreply ones, home-network addresses
@@ -34,8 +39,35 @@ import tarfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAME_NAMES = re.compile(r'(?i)(\.xex$|\.xexp$|\.ast$|\.sbs$|\.big$|\.iso$|\.xiso$|\.lz4b$|\.dat$|deko3d_glsl\.bin$|'
-                        r'deko3d_shaders\.bin|pipeline_list\.bin$|renut_shader_dump|shader_capture|prod\.keys|'
-                        r'title\.keys|\.nca$|\.nsp$|\.xci$)')
+                        r'deko3d_shaders\.bin|pipeline_list\.bin$|(^|/)renut_shader_dump(/|$)|shader_capture|'
+                        r'deko3d_variants|(vs|ps)_[0-9a-f]{16}\.bin$|shader_cache_deko3d\.cpp$|'
+                        r'deko3d_glsl_switch\.cpp$|prod\.keys|title\.keys|\.nca$|\.nsp$|\.xci$)')
+# In the package (not the source, whose sdk has the port's own GLSL): no shader in any compiled or translated form.
+PACKAGE_SHADER_NAMES = re.compile(r'(?i)(\.dksh$|\.spv$|\.glsl$|\.hlsl$|_ncaa14_shader_work)')
+# The PC shader tool (tools/ncaa14_switch_shaders.py, run by the player on their own game folder): its scripts, the
+# GLSL passes' lists, and the programs, from where the port's build has them.
+SHADER_TOOL_SCRIPTS = ('ncaa14_switch_shaders.py', 'ncaa14_shader_scan.py', 'renut_shader_dump.py', 'xxh3_py.py',
+                       'renut_early_alpha.py', 'early_alpha.py', 'pgr3_no_fallthrough.py',
+                       'pgr3_no_fallthrough_hashes.txt', 'deko3d_shaders.py', 'deko3d_glsl.py', 'deko3d_glsl_opt.py',
+                       'deko3d_shader_package.py', 'noearly_keep.txt', 'gpr32_shaders.txt', 'lightbranch_shaders.txt',
+                       'nullps_shaders.txt', 'skinonce_shaders.txt', 'twinsel_shaders.txt', 'glsl_pass_exclude.txt')
+SHADER_TOOL_BIN = (
+    ('XenosRecomp.exe', 'app/out/pc/xenos_recomp/build/XenosRecomp/XenosRecomp.exe'),
+    ('dxcompiler.dll', 'app/out/pc/xenos_recomp/build/XenosRecomp/dxcompiler.dll'),
+    ('dxil.dll', 'app/out/pc/xenos_recomp/build/XenosRecomp/dxil.dll'),
+    ('shader_common.h', 'app/thirdparty/reblue-XenosRecomp/XenosRecomp/shader_common.h'),
+    ('spirv-cross.exe', 'out/deko3d_tools/spirv-cross-build/spirv-cross.exe'),
+    ('zstd.exe', r'C:\devkitPro\msys2\clang64\bin\zstd.exe'),
+    ('libzstd.dll', r'C:\devkitPro\msys2\clang64\bin\libzstd.dll'),
+)
+# The licences the shader tool's programs come under (licenses/ of the package): each must be there.
+SHADER_TOOL_LICENSES = (
+    ('XenosRecomp.txt', 'app/thirdparty/reblue-XenosRecomp/LICENSE.md'),
+    ('zstd.txt', 'app/thirdparty/reblue-XenosRecomp/thirdparty/zstd/LICENSE'),
+    ('DirectXShaderCompiler.txt', 'docs/release/licenses/DirectXShaderCompiler-LICENSE.TXT'),
+    ('DirectXShaderCompiler-ThirdPartyNotices.txt', 'docs/release/licenses/DirectXShaderCompiler-ThirdPartyNotices.txt'),
+    ('SPIRV-Cross.txt', 'docs/release/licenses/SPIRV-Cross-LICENSE.txt'),
+)
 HOME = re.compile(rb'(?i)([A-Z]:[\\/]+Users[\\/]+(?!Public|Default)[A-Za-z0-9._ -]+|/home/[A-Za-z0-9._-]+|'
                   rb'/Users/[A-Za-z0-9._-]+)')
 EMAIL = re.compile(rb'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
@@ -107,6 +139,27 @@ def main():
     if cached('BANJO_RENUT_RELEASE_SHADERS').upper() != 'ON' and not a.allow_embedded_shaders:
         problems.append('the NRO has the game\'s translated shaders built in (BANJO_RENUT_RELEASE_SHADERS is not ON): '
                         'game data; build the release form, or decide otherwise and pass --allow-embedded-shaders')
+    if not a.allow_embedded_shaders:
+        # The release table: empty (tools/renut_release_shaders.py --empty-table), and no GLSL package built in.
+        table_cpp, glsl_cpp = cached('BANJO_RENUT_SHADER_CACHE_CPP'), cached('BANJO_DEKO3D_GLSL_CPP')
+        table_src = open(table_cpp, encoding='utf-8', errors='replace').read() if os.path.isfile(table_cpp) else ''
+        if not re.search(r'g_shaderCacheEntryCount\s*=\s*0\s*;', table_src) or 'g_compressedSpirvCache[] = {0}' not in table_src:
+            problems.append('the shader table built into the NRO (%s) is not the empty one: run '
+                            'tools/renut_release_shaders.py --empty-table and rebuild' % (table_cpp or '?'))
+        if glsl_cpp and os.path.exists(glsl_cpp):
+            problems.append('a GLSL package is built into the NRO (%s): remove it and rebuild' % glsl_cpp)
+    shader_tool = []  # (the package's path, the source)
+    for f in SHADER_TOOL_SCRIPTS:
+        shader_tool.append(('shader_tool/tools/' + f, os.path.join(ROOT, 'tools', f)))
+    for f, src in SHADER_TOOL_BIN:
+        shader_tool.append(('shader_tool/bin/' + f, os.path.join(ROOT, src)))
+    for f, src in SHADER_TOOL_LICENSES:
+        shader_tool.append(('shader_tool/licenses/' + f, os.path.join(ROOT, src)))
+    for f in ('Make shaders.bat', 'README.txt'):
+        shader_tool.append(('shader_tool/' + f, os.path.join(ROOT, 'tools', 'shader_tool', f)))
+    for rel, src in shader_tool:
+        if not os.path.isfile(src):
+            problems.append('the shader tool: missing %s (%s)' % (rel, src))
 
     name = 'ncaa14-nx-%s' % a.version
     out = os.path.join(ROOT, a.out, name)
@@ -119,6 +172,10 @@ def main():
     for src, dst in (('docs/release/README.txt', 'README.txt'), ('docs/release/INSTALL.txt', 'INSTALL.txt'),
                      ('LICENSE', 'LICENSE'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')):
         shutil.copyfile(os.path.join(ROOT, src), os.path.join(out, dst))
+    for rel, src in shader_tool:
+        if os.path.isfile(src):
+            os.makedirs(os.path.dirname(os.path.join(out, rel)), exist_ok=True)
+            shutil.copyfile(src, os.path.join(out, rel))
     tgz = os.path.join(out, 'source_%s.tgz' % commit)
     archive = git('archive', '--format=tar.gz', '--prefix=ncaa14-nx-%s/' % commit, 'HEAD')
     open(tgz, 'wb').write(archive)
@@ -141,7 +198,7 @@ def main():
                 personal(t.extractfile(m).read(), 'source:' + m.name, problems, emails=emails)
 
     expected = {'COPY_TO_SD/switch/ncaa14-nx/ncaa14-nx.nro', 'COPY_TO_SD/switch/ncaa14-nx/ncaa14.toml', 'README.txt',
-                'INSTALL.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', os.path.basename(tgz)}
+                'INSTALL.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', os.path.basename(tgz)} | {r for r, _ in shader_tool}
     sums = []
     for dirpath, _, files in os.walk(out):
         for f in files:
@@ -149,10 +206,12 @@ def main():
             rel = os.path.relpath(path, out).replace('\\', '/')
             if rel not in expected:
                 problems.append('package: an unexpected file: %s' % rel)
-            if GAME_NAMES.search(rel):
+            if GAME_NAMES.search(rel) or PACKAGE_SHADER_NAMES.search(rel):
                 problems.append('package: a game file name: %s' % rel)
             data = open(path, 'rb').read()
-            if rel.endswith('.nro'):
+            if data[:4] == b'BDKG':
+                problems.append('package: a shader package (BDKG): %s' % rel)
+            if rel.endswith(('.nro', '.exe', '.dll')):
                 personal(nro_strings(data), rel + ' (strings)', problems, binary=True)
             elif not rel.endswith('.tgz'):
                 personal(data, rel, problems)

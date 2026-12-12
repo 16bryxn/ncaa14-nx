@@ -141,7 +141,12 @@ extern "C" void RexSwitchWakeAddress(volatile uint32_t* word, int32_t count);
 
 namespace renut::gpu {
 void SettleExportsForFence();  // port 170: render/draw.cpp (banjo_fence_waits_exports)
-void SettleReadbacksForFence();  // ncaa14-nx (2026-12-08): render/draw.cpp (ncaa14_fence_waits_readbacks)
+// ncaa14-nx (2026-12-11): render/draw.cpp (ncaa14_fence_waits_readbacks, ncaa14_fence_readbacks_async). The number
+// a fence's readbacks must reach (0: none to wait for), the number installed, and every pending readback installed now
+// (why: 1 a thread waits for a fence, 2 the render thread is idle).
+uint64_t ReadbackSerialForFence();
+uint64_t RectReadbacksInstalled();
+void SettleReadbacksForHeldFences(int why);
 }
 
 namespace renut::gpu::render_thread {
@@ -356,14 +361,39 @@ struct PendingFence {
   u32 completion_va;
   u32 fence;
   uint64_t after_callback;
+  uint64_t after_readback = 0;  // ncaa14-nx (2026-12-11): the resolve readbacks it waits for (0: none)
 };
 std::vector<PendingFence> g_pending_fences;
+// ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async): a pending fence waits for readbacks not yet installed (written
+// under g_mutex); a settle is queued for them (NudgeHeldReadbackFences).
+std::atomic<bool> g_readback_fences_held{false};
+std::atomic<bool> g_readback_settle_queued{false};
 
 // Requires g_mutex.
 void WriteFence(u32 completion_va, u32 fence) {
   if (auto *word = GuestPtr<be_u32>(completion_va))
     *word = fence;
   g_fences_done.fetch_add(1, std::memory_order_release);
+}
+
+// Requires g_mutex. The pending fences written in order while their callbacks have run and their readbacks are in.
+void WriteReadyFencesLocked() {
+  const uint64_t installed = ::renut::gpu::RectReadbacksInstalled();
+  size_t written = 0;
+  for (; written < g_pending_fences.size(); ++written) {
+    const PendingFence &p = g_pending_fences[written];
+    if (p.after_callback > g_callbacks_run || p.after_readback > installed)
+      break;
+    WriteFence(p.completion_va, p.fence);
+  }
+  g_pending_fences.erase(g_pending_fences.begin(), g_pending_fences.begin() + written);
+  bool held = false;
+  for (const PendingFence &p : g_pending_fences)
+    if (p.after_readback > installed) {
+      held = true;
+      break;
+    }
+  g_readback_fences_held.store(held);
 }
 
 // Render thread only: time spent running work since the last frame ended, and
@@ -410,6 +440,7 @@ void Execute(Item &item) {
 // consistent: no store-load reordering) is seen by that last look, and one that read it true takes g_mutex before it
 // notifies, so it cannot notify between the look and the wait.
 constexpr size_t kRingRun = 256;
+constexpr auto kIdleSettle = std::chrono::milliseconds(4);  // ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async)
 // banjo-nx (2026-11-20, render-thread batch, experiment #58): with the ring empty, the render thread looks again for up
 // to this many microseconds (a YIELD between looks) before it sleeps: a push in that time is taken without the kernel's
 // sleep and wake (svcWaitForAddress / svcSignalToAddress, tens of microseconds each way). 0: sleep at once, as before.
@@ -429,6 +460,11 @@ void RunRing() {
       }
     }
     if (!RingReady(pos)) {
+      // ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async): with a fence held for readbacks, no work within
+      // kIdleSettle: they are installed now (a game thread may wait for the fence another way than BlockOnFence).
+      const bool readbacks_held = g_readback_fences_held.load();
+      const Clock::time_point idle_until = readbacks_held ? Clock::now() + kIdleSettle : Clock::time_point{};
+      bool idle_settle = false;
       g_waiting.store(true, std::memory_order_seq_cst);
       bool stopping = false;
       if (AddressWakeOn()) {
@@ -439,8 +475,13 @@ void RunRing() {
           const uint32_t word = g_wake_word.load(std::memory_order_seq_cst);
           if (RingReadySc(pos) || g_stop_flag.load(std::memory_order_acquire))
             break;
+          if (readbacks_held && Clock::now() >= idle_until) {
+            idle_settle = true;
+            break;
+          }
 #if defined(__SWITCH__)
-          RexSwitchWaitIfEqual(reinterpret_cast<volatile uint32_t *>(&g_wake_word), word, slice_ns);
+          RexSwitchWaitIfEqual(reinterpret_cast<volatile uint32_t *>(&g_wake_word), word,
+                               readbacks_held ? int64_t(1'000'000) : slice_ns);
 #else
           (void)word;
           (void)slice_ns;
@@ -450,7 +491,15 @@ void RunRing() {
       } else if (!RingReadySc(pos)) {
         std::unique_lock lock(g_mutex);
         g_render_waiting = true;
-        if (WakeBatch() > 1) {
+        if (readbacks_held) {  // ncaa14-nx (2026-12-11): as above
+          while (!RingReady(pos) && !g_stopping) {
+            if (Clock::now() >= idle_until) {
+              idle_settle = true;
+              break;
+            }
+            g_work_cv.wait_for(lock, std::chrono::milliseconds(1));
+          }
+        } else if (WakeBatch() > 1) {
           // banjo-nx (from sa2-nx) (banjo_renut_wake_batch): draws queued without a wake are taken within 2 ms at the latest.
           while (!RingReady(pos) && !g_stopping)
             g_work_cv.wait_for(lock, std::chrono::milliseconds(2));
@@ -464,6 +513,8 @@ void RunRing() {
       if (!RingReady(pos)) {
         if (stopping)
           break;
+        if (idle_settle)
+          ::renut::gpu::SettleReadbacksForHeldFences(2);  // (no lock held here)
         continue;
       }
     }
@@ -1375,15 +1426,21 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
 void QueueFenceCompletion(u32 completion_va, u32 fence, uint64_t after_callback) {
   QueueUnlocked([completion_va, fence, after_callback] {
     ::renut::gpu::SettleExportsForFence();  // port 170 (banjo_fence_waits_exports; nothing when off)
-    ::renut::gpu::SettleReadbacksForFence();  // ncaa14-nx (2026-12-08, ncaa14_fence_waits_readbacks)
+    // ncaa14-nx (2026-12-08, ncaa14_fence_waits_readbacks; 2026-12-11, ncaa14_fence_readbacks_async): the resolve
+    // readbacks queued before the fence must be in guest memory before it completes. Async: the fence waits for them
+    // in g_pending_fences (they land at their frame's end, or at once when a thread waits for a fence or the render
+    // thread idles: NudgeHeldReadbackFences, RunRing); the render thread goes on recording.
+    const uint64_t readbacks = ::renut::gpu::ReadbackSerialForFence();
     bool wake;
     {
       std::lock_guard lock(g_mutex);
       // Fences complete in order: behind one still waiting, this one waits too.
-      if (g_pending_fences.empty() && after_callback <= g_callbacks_run)
+      if (g_pending_fences.empty() && after_callback <= g_callbacks_run && readbacks == 0) {
         WriteFence(completion_va, fence);
-      else
-        g_pending_fences.push_back({completion_va, fence, after_callback});
+      } else {
+        g_pending_fences.push_back({completion_va, fence, after_callback, readbacks});
+        WriteReadyFencesLocked();  // (readbacks installed since by another thread's wait, and the held flag)
+      }
       wake = g_done_waiters > 0 || DoneNotifyAll();  // banjo-nx (from sa2-nx)
     }
     if (wake)
@@ -1415,23 +1472,48 @@ void CallbacksRun(uint64_t seq) {
   {
     std::lock_guard lock(g_mutex);
     g_callbacks_run = std::max(g_callbacks_run, seq);
-    size_t written = 0;
-    for (; written < g_pending_fences.size(); ++written) {
-      const PendingFence &p = g_pending_fences[written];
-      if (p.after_callback > g_callbacks_run)
-        break;
-      WriteFence(p.completion_va, p.fence);
-    }
-    g_pending_fences.erase(g_pending_fences.begin(), g_pending_fences.begin() + written);
+    WriteReadyFencesLocked();  // ncaa14-nx (2026-12-11): and their readbacks in
     wake = g_done_waiters > 0 || DoneNotifyAll();  // banjo-nx (from sa2-nx)
   }
   if (wake)
     g_done_cv.notify_all();
 }
 
+// ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async): see render_thread.h. Called with State().mutex held (the
+// install's); g_mutex is never held while State().mutex is taken, so the order is safe.
+void ReleaseReadbackFences() {
+  if (!g_readback_fences_held.load())
+    return;
+  std::atomic_thread_fence(std::memory_order_release);  // the installed texels before the fence words
+  bool wake;
+  {
+    std::lock_guard lock(g_mutex);
+    WriteReadyFencesLocked();
+    wake = g_done_waiters > 0 || DoneNotifyAll();
+  }
+  if (wake)
+    g_done_cv.notify_all();
+}
+
+namespace {
+// ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async): a thread waits for a fence while some fence is held for
+// readbacks (the one it waits for, or one before it): one settle queued behind the work already queued, which installs
+// every pending readback (submit and GPU wait, as every fence did before) and so writes the held fences.
+void NudgeHeldReadbackFences(int why) {
+  if (!g_readback_fences_held.load() || g_readback_settle_queued.exchange(true))
+    return;
+  QueueUnlocked([why] {
+    g_readback_settle_queued.store(false);
+    if (g_readback_fences_held.load())
+      ::renut::gpu::SettleReadbacksForHeldFences(why);
+  });
+}
+}  // namespace
+
 namespace {
 // 'seen' null: the count as the lock is taken (the form before port 563).
 bool WaitForFenceProgressFrom(const uint64_t *seen_before, std::chrono::milliseconds timeout) {
+  NudgeHeldReadbackFences(1);  // ncaa14-nx (2026-12-11, ncaa14_fence_readbacks_async)
   BeforePush();  // vivapinata-nx (2026-11-11): nothing waits on work still held back
   FlushRunIfOwner();  // ssasr-nx (the thread batch F3)
   std::unique_lock lock(g_mutex);

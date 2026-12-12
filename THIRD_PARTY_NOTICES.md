@@ -91,8 +91,18 @@ Its WebAssembly shader translator is built from `app/thirdparty/reblue-XenosReco
 this repository (with [Emscripten](https://emscripten.org): MIT and the University of Illinois/NCSA license); its other
 components are listed in its `NOTICES.md`.
 
+## NCAA Football 14 (ncaa14-nx)
+
+This port (2026-12-07 onwards) was cut from [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base)
+(its tracked files at 5b725ac4, "Port 590"): every row above came with it. The NCAA game layer (`app/src/ncaa14_*`,
+`app/src/cpu/hot`, the tomls, the tools named `ncaa14_*`) is this port's own code (GPL-3.0). NCAAFootball14Recomp was
+consulted as a reference for the disc's 0.0.0.2 image (no code taken). The resolve readbacks' fence order follows the
+idea of rexglue-sdk 3dcc18b (BSD-3-Clause). The Switch NRO has no icon of its own (devkitPro's default); the PC
+build's window icon, `app/icon/app.ico`, is still the base's (Beautiful Katamari's cover artwork, © Bandai Namco).
+
 ## Trademarks
 
-Beautiful Katamari is a trademark of Bandai Namco Entertainment; the icon (`tools/switch/icon/katamari_icon.jpg`,
-`app/icon/app.ico`) is its cover artwork, © Bandai Namco. Nintendo Switch is a trademark of Nintendo. Xbox 360 is a
-trademark of Microsoft. This project is not affiliated with or endorsed by any of them.
+NCAA Football 14 is a trademark of Electronic Arts; NCAA is a trademark of the National Collegiate Athletic
+Association. Beautiful Katamari (the base's example game) is a trademark of Bandai Namco Entertainment. Nintendo Switch
+is a trademark of Nintendo. Xbox 360 is a trademark of Microsoft. This project is not affiliated with or endorsed by
+any of them, and holds none of the games' files.

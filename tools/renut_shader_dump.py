@@ -19,7 +19,16 @@ import re
 import struct
 import sys
 
-import xxhash
+try:
+    import xxhash
+except ImportError:  # ncaa14-nx (2026-12-11): the player's shader tool runs on a stock Python (tools/xxh3_py.py)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import xxh3_py
+
+    class xxhash:  # noqa: N801 (the module's name, as the code below uses it)
+        @staticmethod
+        def xxh3_64_hexdigest(b):
+            return '%016x' % xxh3_py.xxh3_64(b)
 
 # Port 410 (itc-nx's universal fix 03): XDK 2.0.3215's containers are 0x102A0Exx (Import Tuner Challenge), and
 # 0x102A10xx is taken too; 0x102A11xx as before.
