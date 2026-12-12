@@ -1095,3 +1095,9 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   hard-linked test folder, Revamped's DLC.rar (unpacked already). D: free 87 GB -> 166 GB. sys\tmp (a VS installer
   cache) refused ("Access to the path is denied": administrator files) and was left; app\out\switch-release and the
   temporary folder remain. Before an emulator run: re-create the emulator SD's game_root as hard links to D:\ncaa14\game.
+- Second trim (2026-12-12, the user: "delete the revamped files, and the no loss the first table"): deleted
+  D:\ncaa14\ref\revamped (the six archives, dlc_unpacked, the download pages), out\console_pkg\run13 and run14,
+  run12's game_root (its hard links to Revamped's four archives; run12's NRO, toml, ELF and README kept), the
+  temporary folder's scan links, app\out\switch-release, out\release (the published files are on GitHub) and the
+  re-author backup bundle. 10.3 GB freed; D: free 184 GB. Revamped is now only on the user's SD card: testing it
+  again needs the user to download it again (browser).
