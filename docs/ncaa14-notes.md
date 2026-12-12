@@ -1085,3 +1085,6 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - Published (2026-12-12, the user made the empty repository): `main` pushed to github.com/16bryxn/ncaa14-nx, tag
   v0.1.0 at 54a3e5f2 (the packaged commit). The GitHub release itself (the zip, the debug ELF, the notes in
   out/release/GITHUB_RELEASE_NOTES.md) and the GBAtemp thread are the user's to post (no gh CLI here).
+- GitHub release v0.1.0 published (2026-12-12) with the user's own gh login (the user installed GitHub CLI and signed
+  in): https://github.com/16bryxn/ncaa14-nx/releases/tag/v0.1.0, pre-release; both uploads' SHA-256 checked against
+  out/release/SHA256_RELEASE_ASSETS.txt. The GBAtemp thread (out/release/GBATEMP_POST.txt) is the user's to post.
