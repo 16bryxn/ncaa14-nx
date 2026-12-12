@@ -1293,3 +1293,17 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   (report 22) the main thread not running, where build 42's precaution records no callers. Run 11 also carried the
   sampler (every thread paused every 2 ms), the slow-frame report, the GPU profile, the timer census, a capture every
   10 s and full logging; run 12 has none of them.
+- **Emulator, build 43 (2026-12-12; out/emu_runs/nx77-nx82, START every 3 s from 60 s, scratchpad emu_timed.py):**
+  - nx80, the stock game: an Exhibition, no bad call.
+  - nx78, Revamped's four archives (fe2ig and stream stock) and its 24 packages: as the loading screen closed
+    (62 s), `[bad call] target 0 lr 82AAFBF8`. That is sub_82AAFB80, a game loop thread's run function: it calls the
+    loop object's exit hook (vtable +28) and returns 0. The object had been destroyed, its vtable word 0. Added to
+    ncaa14_bad_call_skip_lrs (run 12's toml; the source default for the next build).
+  - nx79 (the same, guarded): two such threads skipped there (objects 00126EB0 and 001270B0), then a third null call
+    at 83676050 (sub_83675D48, a vtable +68 call on object 001315F8, whose vtable word was also 0) stopped it. A
+    group of objects in one low heap range was torn down while threads still used them.
+  - nx81, the four archives without the packages: an Exhibition (Revamped's names on the scorebug), no bad call.
+    nx82, the stock archives with the packages (24 installed and read in place): an Exhibition, no bad call.
+  - So the packages need Revamped's own qkl_fe2ig and qkl_stream; with the stock ones the game tears down at the
+    first loading screen's end. A data mismatch, not the port's loader. Run 12 carries the four archives and no
+    packages. The full set waits for the two archives, which only a browser can download.

@@ -1014,3 +1014,12 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   sdmc:/switch/ncaa14-revamped-test (hard links into D:\ncaa14\game and ref\revamped; nothing copied), toml
   out/emu_nx77_revamped.toml (game_data_root and renut_dlc_folder pointed at it). The emulator's user data backed up
   to out/emu_userdata_backup_renut first (the package headers get installed there).
+- Emulator nx77 (Revamped, renut_dlc_folder set to the test folder's dlc): no package registered there (the
+  silent "no files" return of InstallPackages; the console's default dlc folder was used from nx78 on), and the
+  screen classifier knows none of Revamped's screens, so emu_play.py never pressed START: scratchpad emu_timed.py
+  (timed presses) from nx78. nx78-nx82 in finding 39. The emulator SD restored after nx82: no packages in dlc/,
+  the user data from out/emu_userdata_backup_renut, its toml put back by run_ryujinx.ps1; the hard-linked test
+  folder sdmc:/switch/ncaa14-revamped-test kept (no space used).
+- Run 12's package (out/console_pkg/run12): build 43's NRO (md5 aee73e00cec993a9d436b54e7228694a), a toml with no
+  FPS counter, no logs, the forwarder id and both guard sites; Revamped's four archives in game_root/ (hard links;
+  never committed or shared). No packages.
