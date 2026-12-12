@@ -9,7 +9,7 @@ start from this page alone. Game-specific fixes are recorded here with their evi
 |---|---|---|
 | Stop time | 07:00 on 2026-12-08 | The session started at 06:37 on 2026-12-07; "until 7:00 am" for an overnight session can only mean the next morning |
 | Port folder | `D:\ncaa14\ncaa14-nx`, a new git repo from the base's tracked files (renut_nx_ultimate_base 5b725ac4, "Port 590"), not its history | the prompt |
-| Commit identity | `ncaa14-nx <ncaa14-nx@users.noreply.github.com>`, repo-local | The prompt asks for the user's GitHub noreply address, which this machine does not have (no `gh`, the global git email is a personal one, which must not go in commits). Before any push, set the real noreply and re-author: `git rebase --root --exec "git commit --amend --no-edit --reset-author"` |
+| Commit identity | `16bryxn <179869508+16bryxn@users.noreply.github.com>` (the user, 2026-12-12; until then the placeholder `ncaa14-nx <ncaa14-nx@users.noreply.github.com>`) | The user's GitHub noreply address. The 79 earlier commits were re-authored with `git filter-branch --env-filter` (names and emails only: dates, messages and trees unchanged; backup bundle out/git_backup_before_reauthor.bundle) |
 | Line endings | `core.autocrlf false`, `core.safecrlf false` (repo-local; the user's instruction, 2026-12-07) | The base's working tree is the form its build uses (16,907 CRLF files, 5,352 LF, all equal to the base's blobs except 124 VS project files the CMake build never reads). The first commit ran under the global `autocrlf=true` and stored 16,510 CRLF files as LF; the second commit stores every file as it is on disk |
 | Title update / DLC | none | the prompt: the update (default.xexp) moves every address; NCAAFootball14Recomp and College Football Revamped target 0.0.0.2 |
 | Ryujinx data | `D:\ncaa14\ryu-data\ncaa14` used directly | the prompt's machine section (overrides "make it from katamari's") |
@@ -1065,3 +1065,16 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   tools/ncaa14_switch_shaders.py on D:\ncaa14\game and on the Revamped test folder: both exit 0 in 112 s, 601 shaders,
   and the two deko3d_glsl.bin are identical (md5 d74cc8106a90b5f1a7f8e804f5298a06, 1,344,284 bytes). INSTALL.txt's
   [OPEN] line settled: one shader file for stock and Revamped.
+- Release build 2 (2026-12-12 06:09-06:51, app/out/switch-release, log out/switch_build_release_2.log): the current
+  sources (11 objects rebuilt, then the LTO link), BANJO_RENUT_RELEASE_SHADERS on; check_exc_veneers clean; NRO md5
+  f86821efa74af10473b6bb3c3b2bf42b.
+- Emulator nx86 (release build 2 with the shader tool's deko3d_glsl.bin, the DKSH caches moved aside: a player's first
+  start): "installed GLSL package ... 601 shaders", shader prep 601 of 601 in 240.5 s, 0 failed, "601 shaders from the
+  installed package, 0 of this build's own"; menus drawn (Play Now). Stopped at 434 s by the 99 % memory rule
+  (Ryujinx at 9 GB). The emulator SD's caches put back; nx86's own in out/emu_runs/nx86/sd_after.
+- Commits re-authored as 16bryxn (Decisions). History scanned for personal details: only third-party copyright
+  lines and documentation example addresses (Mesa, FFmpeg, CLI11, inja).
+- tools/package_release_ncaa14.py: known third-party strings allowed by exact match (devkitPro's toolchain build path
+  in libstdc++/newlib, the Karla font's copyright, FFmpeg's mailing list) and its own pattern descriptions; the NRO
+  must be newer than the last commit of anything it is built from (docs, README, session scripts and the packager
+  excluded).

@@ -77,6 +77,12 @@ EMAIL = re.compile(rb'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
 LAN = re.compile(rb'(?<![0-9.])(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|'
                  rb'172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![0-9.])')
 EMAIL_OK = re.compile(rb'(?i)(noreply|no-reply|example\.(com|org)|@users\.noreply\.github\.com$)')
+# Known public third-party strings (2026-12-12, release 0.1.0's check), each exact; anything else still fails:
+# - devkitPro's prebuilt libstdc++ and newlib keep their maintainer's build path in assertion strings (every devkitA64
+#   NRO carries it);
+# - the Karla font's OFL copyright line (the menu font) and FFmpeg's public mailing list, in the NRO's strings.
+HOME_OK_PREFIX = (b'/home/davem/projects/devkitpro/',)
+EMAIL_OK_EXACT = (b'pinhorn.typedesign@gmail.com', b'ffmpeg-devel@ffmpeg.org')
 TEXT_EXT = ('.txt', '.md', '.toml', '.py', '.ps1', '.bat', '.cpp', '.h', '.hpp', '.c', '.cmake', '.json', '.yml',
             '.yaml', '.ini', '.cfg', '.hlsl', '.glsl', '.inl', '.in', '.sh', '.js', '.mjs', '')
 
@@ -89,8 +95,12 @@ def personal(data, where, problems, binary=False, emails=None):
     """emails: a dict to collect addresses in (the source's upstream copyright headers: listed for a look, not
     failed); None: an address fails the package."""
     for m in HOME.finditer(data):
+        if data.startswith(HOME_OK_PREFIX, m.start()) or m.group(0).endswith(b'...'):
+            continue  # a known toolchain path, or a pattern's own description ("C:\Users\...", "/home/...")
         problems.append('%s: a home folder: %r' % (where, m.group(0)[:60]))
     for m in EMAIL.finditer(data):
+        if m.group(0) in EMAIL_OK_EXACT:
+            continue
         if not EMAIL_OK.search(m.group(0)):
             # in an NRO, version strings like name@GLIBCXX look like addresses; only real domains count there
             if binary and not re.search(rb'\.(com|org|net|edu|io|me|de|uk|fr|jp)$', m.group(0), re.I):
@@ -127,9 +137,14 @@ def main():
     if git('status', '--porcelain', '--untracked-files=no').strip():
         problems.append('the working tree has uncommitted changes: commit first (the source archive is HEAD)')
     commit = git('rev-parse', '--short=8', 'HEAD').decode().strip()
-    commit_time = int(git('log', '-1', '--format=%ct').decode().strip())
+    # 2026-12-12: the newest commit that touched anything the NRO is built from: commits of only the docs, the
+    # README, the session scripts or this packager need no new build (they are not in the NRO).
+    commit_time = int(git('log', '-1', '--format=%ct', '--', '.', ':(exclude)docs', ':(exclude)README.md',
+                          ':(exclude)tools/package_release_ncaa14.py',
+                          ':(exclude)tools/session_scripts').decode().strip())
     if os.path.getmtime(nro) < commit_time:
-        problems.append('the NRO is older than HEAD (%s): build it from this commit' % commit)
+        problems.append('the NRO is older than the last commit of its sources (HEAD %s): build it from this commit'
+                        % commit)
 
     cache = open(os.path.join(build, 'CMakeCache.txt'), encoding='utf-8', errors='replace').read()
     def cached(key):
