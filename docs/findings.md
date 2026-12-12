@@ -1307,3 +1307,12 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   - So the packages need Revamped's own qkl_fe2ig and qkl_stream; with the stock ones the game tears down at the
     first loading screen's end. A data mismatch, not the port's loader. Run 12 carries the four archives and no
     packages. The full set waits for the two archives, which only a browser can download.
+  - Correction (the user downloaded qkl_fe2ig and qkl_stream): nx83, all six archives with the 24 packages, and
+    nx84, all six without packages, both stop exactly as nx79 did: the two 82AAFBF8 skips (objects 00126EB0 and
+    001270B0), then the null call at 83676050 on 001315F8 (guest backtrace 83676050 ← 83677BF0 ← 8366FF24 ←
+    83675824 … ← 82AAFBC4, a loop thread's loop body). So it is not the packages nor a missing-archive mismatch:
+    Revamped's fe2ig/stream alone reach it, as its four archives do with the packages. The same addresses every
+    run (deterministic). No out-of-memory sign: host memory under 99 % throughout, the Switch heap 1.7 GB free at
+    its last reading, no failed allocation logged; the game's own 512 MB was not measured. On a real Xbox 360 the
+    mod with its packages works, so a port (or emulator) fault on the path the mod's data takes; not confirmed on
+    the console. Run 12 (four archives, stock fe2ig/stream, no packages) stays the most of Revamped that runs.
