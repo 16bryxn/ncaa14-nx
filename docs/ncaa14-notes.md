@@ -1078,3 +1078,7 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   in libstdc++/newlib, the Karla font's copyright, FFmpeg's mailing list) and its own pattern descriptions; the NRO
   must be newer than the last commit of anything it is built from (docs, README, session scripts and the packager
   excluded).
+- Release 0.1.0 packaged (2026-12-12 07:06, commit 54a3e5f2; not published): out/release/ncaa14-nx-0.1.0/ (every
+  packager check passed), ncaa14-nx-0.1.0.zip (171.7 MB, sha256 77a08412...8242), ncaa14-nx-0.1.0-debug.elf (sha256
+  7d607378...7538), GBATEMP_POST.txt (the user's GBAtemp thread, BBCode, for them to paste after the GitHub release).
+  Publishing waits for the user: a GitHub repository 16bryxn/ncaa14-nx, the push, the release with the zip and the ELF.
