@@ -1038,3 +1038,7 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - The packages' contents (scratchpad stfs_list.py, an STFS file table reader): uniforms. 23 packs of helmets,
   jerseys, pants, gloves, socks and shoes (*_big.ast), one *_Pack1_MixAndMatch.xml per team; Big 12 #1 the
   largest (258 pieces); SEC #2 one field (Arkansas); the three Oregon packs each 163 pieces (pick one).
+- Run 14's package (out/console_pkg/run14, the user: "yes make run 14"): run 13 plus Revamped's 24 packages in dlc/
+  (the 23 conference packs and Oregon #1; hard links, 831 MB; never committed or shared). deadpool_dlc_enabled is on
+  by default, so run 12's toml loads them. The way back: delete dlc/, renut/0000000000000000/454109B6/Headers/00000002
+  and renut/installed.txt (with dlc/ gone the installer returns early, and stale headers would still list the DLC).
