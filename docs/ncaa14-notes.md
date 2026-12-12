@@ -1059,3 +1059,9 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 | When | D:\ncaa14 total |
 |---|---|
 | 2026-12-12, paused | about 136 GB (out\pc_runs 41 GB, out\emu_runs 14 GB, app\out 21 GB, ryu-data 15 GB) |
+- Shader check (2026-12-12, the user: "do the release build and the shader check"): tools/ncaa14_shader_scan.py over
+  the stock qkl_boot + qkl_misc: 601 containers; over all six of Revamped V21's archives: the same 601 (same XXH3
+  names, so the same bytes), none in cache, fe2ig, interface or stream; over the 26 uniform packs: none. Then
+  tools/ncaa14_switch_shaders.py on D:\ncaa14\game and on the Revamped test folder: both exit 0 in 112 s, 601 shaders,
+  and the two deko3d_glsl.bin are identical (md5 d74cc8106a90b5f1a7f8e804f5298a06, 1,344,284 bytes). INSTALL.txt's
+  [OPEN] line settled: one shader file for stock and Revamped.

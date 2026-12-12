@@ -89,9 +89,9 @@ team; it does not come with the port. It has two parts, and the port takes both 
    packs into sdmc:/switch/ncaa14-nx/dlc/ (make the folder). The first start installs them (a few seconds; it
    writes only their headers into renut/, the packs are read from dlc/ in place); later starts skip that.
 
-[OPEN] The shaders (deko3d_glsl.bin): whether Revamped's archives carry shaders of their own is not checked yet (the
-console runs used a test build with the shaders built in). Before the release: run the shader tool on a stock and on
-a Revamped game folder and compare; this line then says which folder to give it.
+The shaders (deko3d_glsl.bin) are the same for both: Revamped V21's archives hold exactly the stock game's 601 shaders
+(checked byte for byte), and its uniform packs hold none. Make the file once from either folder; switching between
+stock and Revamped needs no new one.
 An old stock Dynasty save may not match Revamped's rosters: start a new one.
 
 Back to the stock game: copy your six stock qkl_*.AST back into game_root/, and delete dlc/, the folder
