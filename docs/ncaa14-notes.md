@@ -980,3 +980,10 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   with the profiler on, test B build 37 with the profiler off.
 - Revamped: qkl_fe2ig and qkl_stream still to fetch; the browser tools were not available, so the user downloads
   them in a browser into D:\ncaa14\ref\revamped\xbox360_release\files.
+- Run 9b test A (build 39, the profiler on) crashed the same way. The cause: crt0's b to the exception entry through a
+  veneer that clobbers x16 (finding 34). Build 40 (18:03, only exception_handler_switch.cpp and the link): the entry
+  in .text.unlikely.rex_exc_entry, crt0's b direct (0x2799c); the extended tools/check_exc_veneers.py clean. A first
+  link with the entry in .crt0 put it ahead of libnx's crt0 (_start at 0x378): the check failed it, its NRO set aside
+  as app/out/switch-pgo-use/renut_bad_crt0.nro, never packaged. nx70: menu at 92 s, Exhibition, stopped by the
+  memory watch at 184 s. Run 9c (the toml test) not needed. Run 10's package: out/console_pkg/run10, build 40 (md5
+  6c2943e4357ec749b06de1bdd8574cd6), run 9's settings.

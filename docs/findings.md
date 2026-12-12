@@ -1094,9 +1094,10 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   sub_82A0B910, which frees every block of a list (a teardown path; when it runs is not yet traced): the same lock
   now covers it (REX_HOOK_RAW(sub_82A0B910), post_codegen 14: 5012 hooked addresses respected, one more).
 
-## 34. Console run 9: every start crashes 1.7 s in, a startup texture copy past committed guest memory (profiler off?)
+## 34. Console runs 8-9: crt0 reaches the exception entry through a veneer; every resumed fault loses x16
 
-- **Tag:** OPEN. **Status:** 3 of 3 launches (2026-12-11 16:10, build 39, out/console_runs/run9); a two-way test
+- **Tag:** BASE (the SDK's Switch exception entry; any port whose image passes 128 MB). **Status:** found 2026-12-11
+  (3 of 3 launches of run 9 and run 9b test A, build 39); fixed in build 40 (the entry in .crt0), run 10; a two-way test
   (run 9b) packaged.
 - **The crash:** Main XThread (F8000020), before the EA SPORTS screen: a read of guest 0x03000000 in the Fast hot
   copy of sub_83081DF8 (image+0xdb6b30, an unrolled 1 KB-a-turn vector copy; called from sub_836A11C8 <-
@@ -1115,3 +1116,35 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   and play, but the emulator differs (eager views, its own timing).
 - **Run 9b (out/console_pkg/run9b):** A = build 39 with the profiler on; B = build 37 (run 8's) with the profiler
   off. A starts and B crashes: the profiler hides an older startup bug. A crashes: build 39 is at fault.
+- **Run 9b test A (build 39, the profiler on) crashed the same way:** not the profiler. No "particle guard" line in
+  run 9's logs: none of the three hooked frees ran before the crash, so the lock is not the cause either.
+- **The cause (x16 in the dump):** in the faulting loop x16 is the copy's byte counter (`sub x16, x16, #0x400`,
+  `cmp w16, #0x3ff`), and the crash dump has x16 = image+0x89064cc, the address of `__libnx_exception_entry`.
+  Horizon has no EL0 vector table: a user exception enters the module at _start (crt0), which dispatches on x0/x1 and
+  reaches the entry with a plain `b` (_start+0x8c). With the entry 137 MB into the image, past a b's 128 MB reach,
+  the linker put `____libnx_exception_entry_veneer` (adrp x16 / add x16 / br x16) between them. The entry copies the
+  live x9-x28 into the dump, so it saved the veneer's x16, and the resume (RexResumeFromException loads x0-x29 from the
+  dump) handed it back. Every resumed fault (on a console: every first touch of a guest chunk in a view, every read of
+  a watched page) clobbers x16; a crash needs code that keeps a live value in x16 across one. Finding 27 fixed the
+  same thing on the way out (`bl svcReturnFromException`); the way in was never checked.
+- **Since build 30 at least:** build 37's ELF (run 8) has the same veneer. Run 8's two crashes (finding 33) read the
+  same boundary and are very probably this, not a freed particle block; build 39's code happened to keep x16 live in
+  the startup texture copy, at a fault, every time. The emulator cannot show it (no data aborts delivered to the
+  homebrew: EagerViews maps every chunk up front, so these faults never happen there).
+- **The fix (build 40):** the entry's asm block (with RexExceptionReturnEntry) in section
+  .text.unlikely.rex_exc_entry. switch.ld puts *(.text.unlikely .text.unlikely.*) right after KEEP (*(.crt0)) (the
+  map: 0x4a8-0x292fc; .text.hot ends under 15 MB), so the b from crt0 is direct whatever the object order.
+  RexExceptionReturnEntry's bl to the C handler may become a veneer, which is harmless (the registers are already in
+  the dump). First try, .crt0 itself: libnx's crt0 comes from libnx.a, pulled in after this object, so the entry went
+  ahead of it and _start moved to 0x378 (an image that would not start); the extended check failed that link
+  (EXIT 1), and its NRO was set aside unused (renut_bad_crt0.nro).
+- **The check (tools/check_exc_veneers.py, after every Switch build):** now walks the whole path: _start at the
+  module's start; a direct b from crt0 to the entry within 128 MB; no branch leaving the entry or
+  RexResumeFromException; only the C handler's call from RexExceptionReturnEntry; and no veneer into the entry, the
+  return entry or RexResumeTrap from anywhere in the image. Inside/outside is decided by address, not objdump's
+  label (near the image's start the labels are TLS symbols with small values). Builds 37 and 39 fail it (4 problems
+  each); the .crt0 link fails it (_start at 0x378).
+- **The particle hooks (asked: do they keep every register?):** they did not run before the crash. ParticleFree reads
+  ctx.r3 and ctx.lr, writes no ctx field, and calls the original with the same ctx; the draw hook does the same with
+  r4. The three frees are a particle block list's own functions (callers: sub_82489270, sub_82A0C4E8, sub_82A11188,
+  sub_82A14BF0, sub_82A10FB8, sub_82A18828, sub_82A1D378), not a general heap; none is on the crash's stack.

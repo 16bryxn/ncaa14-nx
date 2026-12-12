@@ -156,8 +156,21 @@ static_assert(REX_EXC_SLOTS == 8, "the assembly compares against 8 by hand");
  * The rest is libnx's: bail out if a debugger is attached (unless __nx_exception_ignoredebug), copy
  * the frame and the live registers to __nx_exceptiondump, and return from the kernel to
  * RexExceptionReturnEntry on the exception stack with x0 pointing to the dump.
+ *
+ * ncaa14-nx (2026-12-11, console runs 8-9): in section .text.unlikely.rex_exc_entry, near the start
+ * of the image. The kernel delivers every fault to the module's start (_start, crt0), and crt0
+ * reaches this entry with a plain `b`. Once the image passed 128 MB (build 30), that b went through a
+ * linker veneer (adrp x16 / add x16 / br x16) before anything was saved, so x16 was already the
+ * entry's address when it was copied into the dump, and every resumed fault came back with x16
+ * clobbered. Run 9 (build 39): a texture copy's byte counter in x16 became 0x11DF74CC and the copy
+ * ran 3.7 MB into uncommitted guest memory at 0x03000000, at every start; run 8's two crashes read
+ * the same boundary. switch.ld puts *(.text.unlikely .text.unlikely.*) right after KEEP (*(.crt0))
+ * (build 40's map: 0x4a8-0x292fc), so the b is a direct one. Not .crt0 itself: libnx's crt0 comes
+ * from libnx.a, pulled in after this object, and a .crt0 input here went ahead of it (_start moved to
+ * 0x378, build 40's first link, caught by the check). tools/check_exc_veneers.py checks the branch
+ * from crt0 and that _start stays at the module's start.
  */
-__asm__(".text\n"
+__asm__(".pushsection .text.unlikely.rex_exc_entry, \"ax\"\n"
         ".balign 4\n"
         ".global __libnx_exception_entry\n"
         ".type __libnx_exception_entry, %function\n"
@@ -431,7 +444,8 @@ __asm__(".text\n"
         "    mov  x2, #0\n"
         "    svc  0x26\n"
         "    b    .\n"
-        ".size RexExceptionReturnEntry, .-RexExceptionReturnEntry\n");
+        ".size RexExceptionReturnEntry, .-RexExceptionReturnEntry\n"
+        ".popsection\n");
 
 /*
  * A first boot went back to the HOME menu right after creating the GPU threads: no error on
