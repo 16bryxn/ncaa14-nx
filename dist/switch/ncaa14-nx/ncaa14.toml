@@ -1,0 +1,23 @@
+# ncaa14-nx: your settings. The rest is built into the NRO; a key here overrides it. Delete this file and the next
+# start writes a short default one.
+
+# The frame rate and CPU/GPU times in the corner.
+banjo_show_fps = false
+
+# Logs for a bug report (sdmc:/switch/ncaa14-nx/logs/): log_level = "info" and log_file_writer = true.
+log_level = "off"
+log_file_writer = false
+
+# Four cores need a forwarder (INSTALL.txt, "Launching"). This is the id Sphaira's "Install Forwarder" gives
+# sdmc:/switch/ncaa14-nx/ncaa14-nx.nro; with another forwarder, put its program id here.
+banjo_forwarder_program_id = "05EB4072539DB000"
+four_core_mode = true
+
+# The settings the console tests settled (runs 7-10): the game's 30 fps cap in play, the job system's wait asleep, the
+# system's work on core 2, the main loop alone on core 0 and the simulation one step above the game's other threads.
+# [OPEN] moved into the built-in settings for the release build, then removed from here.
+ncaa14_play_frame_cap = 30
+ncaa14_job_wait_block = true
+banjo_system_core = 2
+switch_thread_cores = "NCAA swap=0x1,NCAA was swap=0xF"
+switch_thread_priorities = "NCAA swap=0x2E,NCAA was swap=0x3B,NCAA sim=0x3A,NCAA was sim=0x3B"

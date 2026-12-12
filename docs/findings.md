@@ -1148,3 +1148,82 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
   ctx.r3 and ctx.lr, writes no ctx field, and calls the original with the same ctx; the draw hook does the same with
   r4. The three frees are a particle block list's own functions (callers: sub_82489270, sub_82A0C4E8, sub_82A11188,
   sub_82A14BF0, sub_82A10FB8, sub_82A18828, sub_82A1D378), not a general heap; none is on the crash's stack.
+
+## 35. PC verify pc5 (post_codegen 14's code): six more lane-byte differences in shipping copies
+
+- **Tag:** NCAA-ONLY (the copies). **Status:** 2026-12-11, PC build 57 (post_codegen 14's tree, the guard forms on);
+  the six marked off in app/src/cpu/hot/localized_bulk.txt, post_codegen 15 and Switch build 41 take them out.
+- **pc5** (scratch pc_route.py, route playnow, 1200 s, the dense guard: 4000 calls a thread, then 1 in 16, a line per
+  reached bulk copy): menu at 32 s, Play Now and the game to the end, no crash, no bad call. 4,296 of 4,431 bulk
+  copies reached, 128.4 million calls compared, 13,117 not comparable (stopped at the same stores in both forms), 113
+  differed once and not when repeated, 139,879 register results differing only in a NaN's sign (taken as the same),
+  and **6 differences**, each three passes in a row, each turning its copy off for the rest of the run.
+- **All six the finding-30 pattern:** one byte at a lane's top in memory, 0x7f against 0xff (one 0xff against 0x7f):
+  sub_83B98480 (+12 of 16, 88 instructions, no callees, after 4,130 clean calls), sub_83B986C0 (+12 of 16, same
+  inputs as 83B98480, 4,329), sub_83B9D738 (+28 of 172, 4,617), sub_83B9BB00 (+12 of 17, 5,518), sub_83B99128 (+28 of
+  32, 5,478), sub_83B9C700 (+12 of 17, 7,945). The likely reading is a stored NaN whose sign is the compiler's choice
+  (finding 30), not proven: the guard compares memory byte for byte and does not log the whole lane. sub_83B98480 has
+  no callees, so the difference is in its own statements.
+- **Not new:** the six were on since post_codegen 9 (runs 6-10); post_codegen 13 and 14 did not change them or the list.
+  pc4's light guard (64 calls a thread, then 1 in 4096) did not reach the rare input; pc5's dense one did. They are not
+  finding 34's crash. By the rule (every guard difference is a bug until proven), they ship off: 940 copies on.
+- **Next for the family (83B9xxxx, 8 off now):** have the guard log the whole 16-byte lane in both forms; a NaN in both
+  would prove the sign reading, and the copies could come back with the NaN sign canonicalised.
+
+## 36. Console run 10: no crash, the snow flicker gone; 0.96x; what the stutters are
+
+- **Tag:** NCAA-ONLY. **Status:** 2026-12-11 18:40-19:16, build 40 (finding 34's fix), 1785 MHz handheld, the
+  forwarder, the profiler off, one launch (two games, about 33 minutes of play). out/console_runs/run10.
+- **The user:** no crashes; still stutters in busy moments and now and then in play; no snow glitches.
+- **Finding 34 confirmed on the console:** no crash in 36 minutes (run 9: every start; run 8: 2 of 3 launches). The
+  snow flicker (finding 33) is gone too, so it was very probably the same x16 clobbering, not the particle race.
+- **The particle lock's lines:** the frees (sub_82A11498 from LR 8248988C) run on the render step's own thread, the
+  same thread as the draw ("the render's thread"): there was no cross-thread race. Finding 33's reading was wrong;
+  the lock costs a lock per free and could go in a later build.
+- **Speed (scratch speed_segments.py):** 0.96x in both games (28.8 game ticks a second; windows down to 24.5, the
+  lowest 10 % at 26.5), 0.98x in the last segment. Run 8 (profiler on) was 0.96x: turning the profiler off gained
+  nothing measurable.
+- **The stutters (scratch stutter_windows.py, the frame pacing reports, play only):** 85 of 200 windows have a 99th
+  percentile over 50 ms (at the 30 fps cap, one frame that takes two). Of 391 frames over 50 ms among each window's
+  5 longest: 66 % have no wait on the renderer at all (the main loop's own time, mean 77 ms, up to 193 ms; render
+  thread 7 ms and GPU 15 ms in them), 26 % are the main loop waiting on GPU fences (mean 80 ms; GPU frames of 56 ms,
+  with 200-340 MB of readback in those windows), 8 % the Swap frames-ahead limit (the render thread behind).
+  Readback volume alone does not predict a stutter window (40 % of windows either way).
+- **Next measurement:** run 11 with the profiler on and banjo_slow_frame_profile_ms = 50 (never used yet: samples
+  the main loop only in frames over the threshold), to see what the main loop runs in the 66 %; and the fence
+  waits' source (which guest waits, and whether they follow readbacks).
+
+## 37. Run 11's build (41): fences wait for their readbacks without the render thread; the default.xex check
+
+- **Tag:** BASE (the fence part: any port with resolve readbacks and ncaa14_fence_waits_readbacks), NCAA-ONLY (the
+  xex check, the particle code). **Status:** 2026-12-11, build 41 (post_codegen 15). Console run 11 is its test.
+- **The fence waits (finding 36's 26 %):** since 2026-12-08 every D3D fence queued while resolve readbacks were pending
+  made the render thread install them first (SettleRectReadbacksLocked: submit the open list, wait for the GPU, copy
+  the texels). That is a GPU wait in the middle of a frame on every such fence: the GPU idles while the render thread
+  records the rest, and everything queued behind the fence waits too. In run 10's stutter windows the GPU frames were
+  56 ms with 200-340 MB of readbacks a 10 s window.
+- **The change (ncaa14_fence_readbacks_async, on):**
+  - Each readback is numbered (draw.cpp g_rect_queued_serial). Installing a slot's list raises the highest number
+    installed; slots install oldest first.
+  - A fence queued after readbacks not yet installed carries the last number. It waits in render_thread.cpp's pending
+    fences (in order, beside the guest callbacks they already waited for) and is written once its readbacks are in.
+    Normally that happens at the frame's regular completion, while the render thread goes on recording.
+  - A thread that waits for a fence while one is held (BlockOnFence → WaitForFenceProgress) queues one settle: the old
+    wait, behind the work already queued.
+  - So does the render thread after 4 ms with no work and a fence held. That covers a game that polls the fence word
+    another way.
+  - The texels and the fence word land in the same order as before (the texels first), so this is pixel-identical.
+    Only the moment changes.
+  - The 10 s readback line counts the fences held, and the early installs (for a waiting thread, for the idle render
+    thread). Run 11 shows whether the game blocks on these fences at once (then the gain is small) or later.
+  - false: the old settle at every fence.
+- **The particle guard and lock are removed** (finding 34: their crashes were the veneer; finding 36: no cross-thread
+  free). The four functions run as the generated originals (DEFINE_REX_FUNC's weak alias, no codegen rerun).
+- **Finding 35's six copies off:** post_codegen 15 (EXIT 0, 5012 hooked addresses respected; hook_bypass_check 0 of
+  346), 940 copies on.
+- **The default.xex check (ncaa14_xex_check, on):** at start, after the image loads and before the game runs
+  (renut_app.h OnPostLoadXexImage), game_root's default.xex is measured and SHA-1 hashed (libnx's hardware SHA-1;
+  TinySHA1 on the PC). It must be 31,870,976 bytes with SHA-1 f2d268ae652c92bb5650a7d9c2d227f325a409c7 (the disc's
+  0.0.0.2). Any other file stops the start with the system error dialog, which says what was found and what to do;
+  false starts anyway. A stand-in alone (default.xex.lz4b) is not checked (logged). It logs the time taken (expected
+  about 0.4 s from the SD card).

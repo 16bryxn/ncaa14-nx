@@ -987,3 +987,8 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   as app/out/switch-pgo-use/renut_bad_crt0.nro, never packaged. nx70: menu at 92 s, Exhibition, stopped by the
   memory watch at 184 s. Run 9c (the toml test) not needed. Run 10's package: out/console_pkg/run10, build 40 (md5
   6c2943e4357ec749b06de1bdd8574cd6), run 9's settings.
+- Run 10 (build 40, 18:40-19:16): no crash, no snow flicker; 0.96x; stutters 66 % main loop CPU, 26 % GPU fence
+  waits, 8 % render thread behind (finding 36). Scratch stutter_windows.py (frame pacing per 10 s window).
+- Build 41 (2026-12-11, post_codegen 15 at 20:03): the fences wait for their readbacks without the render thread
+  (ncaa14_fence_readbacks_async), the particle guard and lock removed, finding 35's six copies off, the default.xex
+  check (ncaa14_xex_check) (finding 37). Log out/switch_build_pgo_use_6.log; emulator boot nx71 (out/emu_nx71.toml).

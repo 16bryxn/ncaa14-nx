@@ -1,0 +1,81 @@
+ncaa14-nx: NCAA Football 14 on the Nintendo Switch -- installation guide
+=========================================================================
+
+DRAFT (2026-12-11). Two parts are marked [OPEN]: the shader files and the optional packing step. They are settled
+before the release.
+
+You need
+--------
+1. A Switch that runs homebrew under Atmosphere, with Sphaira (or another menu that can install an NRO forwarder).
+2. Your own copy of NCAA Football 14 for the Xbox 360, the disc version (version 0.0.0.2), extracted to files.
+   Nothing of the game comes with this port: the package holds only the recompiled program and its settings.
+   - Extract the disc image (ISO) to a folder with an XISO tool (extract-xiso, or Xbox 360 ISO extractor tools that
+     write the files as they are). The folder must contain default.xex, the qkl_*.AST archives and data\.
+   - Do NOT merge a title update into default.xex. The port is built from the disc's own default.xex; any other one
+     (a title update applied, a modified or another game's file) is refused at start with a message (see "Checks").
+   - The College Football Revamped mod is not supported yet.
+3. About 7 GB free on the SD card, plus 1 GB for the shader cache and logs (no game file is over 4 GB, so FAT32
+   cards work too).
+
+What goes where
+---------------
+Copy the package's COPY_TO_SD folder to the root of the SD card. The result:
+
+sdmc:/switch/ncaa14-nx/ncaa14-nx.nro     the program
+sdmc:/switch/ncaa14-nx/ncaa14.toml       your settings (optional: delete it and the next start writes a short one)
+sdmc:/switch/ncaa14-nx/game_root/        your game files: default.xex, qkl_boot.AST, qkl_cache.AST, qkl_fe2ig.AST,
+                                         qkl_interface.AST, qkl_misc.AST, qkl_stream.AST, data\ (and the rest of the
+                                         disc's files as they are)
+
+[OPEN] The shader files: how the game's shaders reach the console for the release (made from your own files on a PC,
+or another way) is not settled yet; this section will say what to run and where its files go.
+
+Launching (important: use a forwarder)
+--------------------------------------
+The game needs the whole of the Switch's memory and works best with four CPU cores, which the album / applet launch
+does not give. Install a forwarder once:
+
+1. Open Sphaira, find ncaa14-nx in the homebrew list, press the options button and choose "Install Forwarder".
+2. Start the game from its icon on the HOME menu from then on.
+
+With the forwarder made from sdmc:/switch/ncaa14-nx/ncaa14-nx.nro, the port gets four cores at its first start (it
+writes its own four-core NPDM for that forwarder; the log says "system core" if you turn logs on). If you keep the
+NRO somewhere else, or use another forwarder maker, set banjo_forwarder_program_id in ncaa14.toml to your forwarder's
+program id, or the game runs on three cores (slower).
+
+Holding R while starting a retail game (title takeover) also works, on three cores.
+
+The first start
+---------------
+- The first start checks default.xex (about half a second) and builds the shader cache as it meets new shaders: the
+  first minutes, and each new stadium, time of day and weather the first time, can stutter briefly. Later starts reuse
+  the cache.
+- Saves, settings and the shader cache are kept under sdmc:/switch/ncaa14-nx/ ([OPEN] the exact save folder, to be
+  checked on the console before the release). Keep that folder when you update the port: replace only the .nro.
+
+Checks
+------
+- "This default.xex is not the one ncaa14-nx is built from": the file in game_root is not the disc's version 0.0.0.2
+  (31,870,976 bytes, SHA-1 f2d268ae652c92bb5650a7d9c2d227f325a409c7). Copy the disc's own default.xex there. On a PC,
+  "certutil -hashfile default.xex SHA1" (Windows) or "sha1sum default.xex" shows the file's SHA-1.
+- A black screen or a return to the HOME menu at start: check that game_root holds the files directly (not one more
+  folder inside), and that the archives copied completely (qkl_fe2ig.AST is 3.4 GB; compare the sizes with the
+  folder on your PC).
+
+[OPEN] Optional: smaller game files
+-----------------------------------
+The port reads game files packed in LZ4 blocks (NAME.lz4b in place of NAME). Whether packing NCAA's archives saves
+space or loading time is being measured; this section will give the command and the files worth packing, or be
+removed.
+
+Settings (ncaa14.toml)
+----------------------
+The defaults are the ones the console tests settled. A few you may want:
+- banjo_show_fps = true            the frame rate in the corner
+- banjo_forwarder_program_id = ""  your forwarder's program id (see "Launching")
+- log_level = "info" and log_file_writer = true   write logs to sdmc:/switch/ncaa14-nx/logs/ (for a bug report)
+
+Reporting a problem
+-------------------
+Turn the logs on (above), reproduce it, and attach sdmc:/switch/ncaa14-nx/logs/. Say what you were doing and when.
+Look through the logs before you post them anywhere.

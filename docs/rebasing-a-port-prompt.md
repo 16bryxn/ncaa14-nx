@@ -25,7 +25,7 @@ prompt again: it takes the base's later ports with `tools/ult_port_sync.py --ran
 | `<REFERENCE_NRO>` | The last release's NRO: the reference for every comparison | `D:\sonic adventure 2\sa2-nx\out\release_1.0.6\sa2.nro` |
 | `<PLAYER_FILES>` | What a player's install holds, which must keep working | `switch/sa2-nx`: `sa2.nro`, `sa2.toml` |
 | `<SD_FOLDER>` | The one folder on the console's SD card this port may touch | `sdmc:/switch/sa2-nx` |
-| `<CONSOLE_IP>` | The console's address on your network (Appendix A of the porting prompt) | `192.168.0.20` |
+| `<CONSOLE_IP>` | The console's address on your network (Appendix A of the porting prompt) | `192.168.x.y` |
 | `<RYU_FROM>` | The port's own Ryujinx data folder | `D:\New folder\ryu-data\sa2` |
 | `<RYU_NEW>` | The rebase's Ryujinx data folder, made from it | `D:\New folder\ryu-data\sa2-ult` |
 | `<PORT_DOCS>` | The port's own notes on its game, renderer and CPU work | `docs\sa2-notes.md`, `renut-renderer.md`, `cpu-rounds.md` |

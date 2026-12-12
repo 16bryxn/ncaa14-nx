@@ -24,7 +24,7 @@ port instead, change the base's name and the pages of step 1 of the reading list
 | `<RENUT_DIR>` | Your copy of renut-nx (the method docs) | `D:\Banjo kazooie port\banjo-nx` |
 | `<RYU_DATA>` | The folder of Ryujinx data folders | `D:\New folder\ryu-data` |
 | `<SD_FOLDER>` | The one folder on the console's SD card this port may touch | `sdmc:/switch/pacman-nx` |
-| `<CONSOLE_IP>` | The console's address on your network (it runs sys-botbase and sys-ftpd-light: Appendix A) | `192.168.0.20` |
+| `<CONSOLE_IP>` | The console's address on your network (it runs sys-botbase and sys-ftpd-light: Appendix A) | `192.168.x.y` |
 | `<RENDERDOC_DIR>` | RenderDoc 1.46, the portable 64-bit build (Appendix B) | `D:\tools\RenderDoc_1.46_64` |
 
 ```text
