@@ -1,7 +1,7 @@
 ncaa14-nx: NCAA Football 14 on the Nintendo Switch -- installation guide
 =========================================================================
 
-DRAFT (2026-12-11). The parts marked [OPEN] are settled before the release.
+DRAFT (updated 2026-12-12 after console runs 12-14).
 
 You need
 --------
@@ -12,7 +12,7 @@ You need
      write the files as they are). The folder must contain default.xex, the qkl_*.AST archives and data\.
    - Do NOT merge a title update into default.xex. The port is built from the disc's own default.xex; any other one
      (a title update applied, a modified or another game's file) is refused at start with a message (see "Checks").
-   - The College Football Revamped mod is not supported yet.
+   - The College Football Revamped mod works on top of it: see "College Football Revamped" below.
 3. About 7 GB free on the SD card, plus 1 GB for the shader cache and logs (no game file is over 4 GB, so FAT32
    cards work too).
 
@@ -65,8 +65,8 @@ The first start
   default.xex (about a second). Later starts reuse what it prepared.
 - Shader variants the game meets only during play are still compiled the first time they appear: the first minutes,
   and each new stadium, time of day and weather the first time, can stutter briefly. They are cached too.
-- Saves, settings and the shader cache are kept under sdmc:/switch/ncaa14-nx/ ([OPEN] the exact save folder, to be
-  checked on the console before the release). Keep that folder when you update the port: replace only the .nro.
+- Saves are kept in sdmc:/switch/ncaa14-nx/renut/, the settings and the shader cache beside them under
+  sdmc:/switch/ncaa14-nx/. Keep that folder when you update the port: replace only the .nro.
 
 Checks
 ------
@@ -77,11 +77,26 @@ Checks
   folder inside), and that the archives copied completely (qkl_fe2ig.AST is 3.4 GB; compare the sizes with the
   folder on your PC).
 
-[OPEN] Optional: smaller game files
------------------------------------
-The port reads game files packed in LZ4 blocks (NAME.lz4b in place of NAME). Whether packing NCAA's archives saves
-space or loading time is being measured; this section will give the command and the files worth packing, or be
-removed.
+College Football Revamped (optional)
+------------------------------------
+Tested with Revamped V21 (the Xbox 360 release in the CFBR-Easy-Installer guide's XBOX page). Get it from the CFBR
+team; it does not come with the port. It has two parts, and the port takes both as the Xbox 360 does:
+
+1. Its six archives (qkl_boot, qkl_cache, qkl_fe2ig, qkl_interface, qkl_misc, qkl_stream .ast): copy them into
+   sdmc:/switch/ncaa14-nx/game_root/ over your stock ones, named qkl_*.AST like the stock files. Use all six from
+   the same release; do not mix in files from another version of the guide's links.
+2. Its uniform packs (DLC.rar: unpack it first): copy the 23 "CFBR DLC - ..." files and ONE of the three Oregon
+   packs into sdmc:/switch/ncaa14-nx/dlc/ (make the folder). The first start installs them (a few seconds; it
+   writes only their headers into renut/, the packs are read from dlc/ in place); later starts skip that.
+
+[OPEN] The shaders (deko3d_glsl.bin): whether Revamped's archives carry shaders of their own is not checked yet (the
+console runs used a test build with the shaders built in). Before the release: run the shader tool on a stock and on
+a Revamped game folder and compare; this line then says which folder to give it.
+An old stock Dynasty save may not match Revamped's rosters: start a new one.
+
+Back to the stock game: copy your six stock qkl_*.AST back into game_root/, and delete dlc/, the folder
+renut/0000000000000000/454109B6/Headers/00000002 and the file renut/installed.txt (not the rest of renut/: your
+saves are there).
 
 Settings (ncaa14.toml)
 ----------------------

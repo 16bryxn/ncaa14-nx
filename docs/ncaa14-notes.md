@@ -1042,3 +1042,20 @@ In this order, measuring after each step, stopping as soon as live play reaches 
   (the 23 conference packs and Oregon #1; hard links, 831 MB; never committed or shared). deadpool_dlc_enabled is on
   by default, so run 12's toml loads them. The way back: delete dlc/, renut/0000000000000000/454109B6/Headers/00000002
   and renut/installed.txt (with dlc/ gone the installer returns early, and stale headers would still list the DLC).
+
+## Paused (2026-12-12)
+
+- Run 14 on the console: "it is running phenomenal" (the user), who keeps playing it. Known from the user: now and
+  then a crash or a random bug, and freezes with the audio still playing; a reboot fixes them (no logs: logging off).
+- For GitHub (the user: "let it be known this port is technically experimental ... so its unfinished"): README.md
+  rewritten as this port's front page (experimental warning, state, known issues), docs/CONTINUING.md (the hand-over
+  for anyone who continues it), docs/release/README.txt and INSTALL.txt updated (runs 12-14, Revamped's install,
+  the save folder; the LZ4 section removed; one [OPEN] left: whether Revamped needs its own shader package).
+- The temporary folder's scripts copied to tools/session_scripts/ (README inside): the build wrappers, the emulator
+  drivers, the log analysis.
+- Outside the repo: D:\ncaa14\RESUME-HERE.txt (where things are and how to resume) and D:\ncaa14\CLEANUP-PLAN.txt
+  (about 86 GB safe and 13 GB optional to delete, hard links counted; nothing deleted: the user said only log it).
+
+| When | D:\ncaa14 total |
+|---|---|
+| 2026-12-12, paused | about 136 GB (out\pc_runs 41 GB, out\emu_runs 14 GB, app\out 21 GB, ryu-data 15 GB) |
