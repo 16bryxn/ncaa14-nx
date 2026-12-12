@@ -1033,3 +1033,8 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - Run 13's package (out/console_pkg/run13, the user's request: "pack it in final release with those files in"):
   run 12 plus Revamped's qkl_fe2ig and qkl_stream (hard links; never committed or shared), same NRO and toml.
   The README says plainly it crashed in the emulator and how to go back to run 12 (the stock two from D:\ncaa14\game).
+- Run 13 on the console (2026-12-12): opened with no crash (the user), where the emulator stopped every time at
+  the first loading screen's end with the same six archives (nx84, nx85). So that stop is the emulator's.
+- The packages' contents (scratchpad stfs_list.py, an STFS file table reader): uniforms. 23 packs of helmets,
+  jerseys, pants, gloves, socks and shoes (*_big.ast), one *_Pack1_MixAndMatch.xml per team; Big 12 #1 the
+  largest (258 pieces); SEC #2 one field (Arkansas); the three Oregon packs each 163 pieces (pick one).
