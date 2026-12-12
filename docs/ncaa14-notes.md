@@ -1026,3 +1026,10 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - Run 12 on the console (2026-12-12): the user called it phenomenal and made it the final run; they keep playing
   it. No logs come back unless it crashes (the toml has logging off; rex_crash.log still keeps the last 8 KB of
   stderr and the guard/trap lines on a crash).
+- Emulator nx83 (Revamped's six archives with the packages), nx84 (six, no packages), nx85 (six, two more skips):
+  all stop at the first loading screen's end (findings 39). Emulator SD restored after nx83 (packages out of dlc/,
+  the run's headers and installed.txt moved to out/emu_runs/nx83/userdata_after); the test folder's game_root now
+  links Revamped's fe2ig and stream.
+- Run 13's package (out/console_pkg/run13, the user's request: "pack it in final release with those files in"):
+  run 12 plus Revamped's qkl_fe2ig and qkl_stream (hard links; never committed or shared), same NRO and toml.
+  The README says plainly it crashed in the emulator and how to go back to run 12 (the stock two from D:\ncaa14\game).

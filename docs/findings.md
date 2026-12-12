@@ -1316,3 +1316,7 @@ Status: *fixed* (committed), *fixed, not committed*, *open*.
     its last reading, no failed allocation logged; the game's own 512 MB was not measured. On a real Xbox 360 the
     mod with its packages works, so a port (or emulator) fault on the path the mod's data takes; not confirmed on
     the console. Run 12 (four archives, stock fe2ig/stream, no packages) stays the most of Revamped that runs.
+  - nx85 (six archives, no packages, 83676050 and 83676068 added to the skip list): 83676068 skipped (object
+    00131318), then the next null call at 8366168C on 00130A40 (r26, the caller's own object). The whole group is
+    dead; guarding call by call only moves the stop. Not added to any toml. Run 13 (the user's request) carries
+    the six archives anyway, to see whether the console does the same.
