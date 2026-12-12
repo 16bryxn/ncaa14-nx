@@ -1023,3 +1023,6 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - Run 12's package (out/console_pkg/run12): build 43's NRO (md5 aee73e00cec993a9d436b54e7228694a), a toml with no
   FPS counter, no logs, the forwarder id and both guard sites; Revamped's four archives in game_root/ (hard links;
   never committed or shared). No packages.
+- Run 12 on the console (2026-12-12): the user called it phenomenal and made it the final run; they keep playing
+  it. No logs come back unless it crashes (the toml has logging off; rex_crash.log still keeps the last 8 KB of
+  stderr and the guard/trap lines on a crash).
