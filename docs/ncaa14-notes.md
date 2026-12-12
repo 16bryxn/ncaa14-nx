@@ -1059,6 +1059,7 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 | When | D:\ncaa14 total |
 |---|---|
 | 2026-12-12, paused | about 136 GB (out\pc_runs 41 GB, out\emu_runs 14 GB, app\out 21 GB, ryu-data 15 GB) |
+| 2026-12-12, after the cleanup | about 57 GB (D: free 87 GB -> 166 GB) |
 - Shader check (2026-12-12, the user: "do the release build and the shader check"): tools/ncaa14_shader_scan.py over
   the stock qkl_boot + qkl_misc: 601 containers; over all six of Revamped V21's archives: the same 601 (same XXH3
   names, so the same bytes), none in cache, fe2ig, interface or stream; over the 26 uniform packs: none. Then
@@ -1088,3 +1089,9 @@ In this order, measuring after each step, stopping as soon as live play reaches 
 - GitHub release v0.1.0 published (2026-12-12) with the user's own gh login (the user installed GitHub CLI and signed
   in): https://github.com/16bryxn/ncaa14-nx/releases/tag/v0.1.0, pre-release; both uploads' SHA-256 checked against
   out/release/SHA256_RELEASE_ASSETS.txt. The GBAtemp thread (out/release/GBATEMP_POST.txt) is the user's to post.
+- Cleanup (2026-12-12, the user: "now go ahead with the cleanup"), D:\ncaa14\CLEANUP-PLAN.txt: deleted out\pc_runs,
+  out\emu_runs, out\cg1, out\console_pkg\run1-run11 (run9b, run9c), out\console_runs, app\out\{switch-pgo-gen,
+  switch-guard, switch, build32, run4nro, switch_stale_0326, pc\capturas}, the emulator SD's game_root and the
+  hard-linked test folder, Revamped's DLC.rar (unpacked already). D: free 87 GB -> 166 GB. sys\tmp (a VS installer
+  cache) refused ("Access to the path is denied": administrator files) and was left; app\out\switch-release and the
+  temporary folder remain. Before an emulator run: re-create the emulator SD's game_root as hard links to D:\ncaa14\game.
