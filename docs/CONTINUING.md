@@ -5,9 +5,9 @@ evidence for every decision is. Written 2026-12-12, when development paused afte
 
 ## Where it stands
 
-**Experimental and unfinished.** NCAA Football 14 (Xbox 360, title 454109B6, disc version 0.0.0.2) plays on a real
-Switch for hours at a time, stock or with College Football Revamped V21 (its six archives and its 24 uniform packs).
-But it is not finished:
+**Experimental.** NCAA Football 14 (Xbox 360, title 454109B6, disc version 0.0.0.2) plays on a real Switch for
+hours at a time, stock or with College Football Revamped V21 (its six archives and its 24 uniform packs). What is
+still open:
 
 - **Occasional crashes and random bugs.** Not often, and a restart of the game fixes them, but they happen.
 - **Freezes where the audio keeps playing.** The picture stops while the music or crowd goes on. Not investigated
@@ -49,7 +49,7 @@ Renut, a Direct3D-level renderer on deko3d (`app/src/renut_engine/`). It was cut
 | `docs/ncaa14-notes.md` | the running record: every build, run and decision, in order |
 | `docs/findings.md` | 39 numbered findings: each bug, its evidence, its fix |
 | `docs/revamped-plan.md` | how Revamped was integrated |
-| `docs/release/` | the release README and INSTALL drafts |
+| `docs/release/` | the release README and INSTALL |
 | `docs/building.md` | the base's build guide (written for Beautiful Katamari; the steps are the same, the names differ) |
 
 ## Building

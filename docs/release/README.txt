@@ -10,10 +10,6 @@ time, and the Xbox 360's system and graphics calls are answered by native code.
 You need your own copy of the game (the disc, version 0.0.0.2). This package holds no game files and no game data:
 only the recompiled program, its settings and these texts. INSTALL.txt has the steps.
 
-EXPERIMENTAL AND UNFINISHED. Now and then the game crashes or shows a random bug, and it sometimes freezes with the
-audio still playing. Restarting the game fixes it. If it happens often, please report it (INSTALL.txt, "Reporting a
-problem").
-
 State
 -----
 - The game plays on a real Switch: handheld, 1785 MHz CPU, four cores through a forwarder. Console runs 12-14
@@ -23,10 +19,13 @@ State
 - College Football Revamped (V21, the 2022-23 season mod) works: all six of its archives and its 24 uniform packs
   (INSTALL.txt, "College Football Revamped"). You download the mod yourself; nothing of it comes with this package.
 - Not supported: online play (no network), title updates.
-- Known issues: occasional crashes and random bugs; freezes where the picture stops and the audio goes on; single
-  frame stutters in busy moments. A restart fixes the first two.
-- Emulators: in Ryujinx the port runs the stock game, but with Revamped it stops as the first loading screen closes
-  (an emulator timing difference: the same files run on the console). Play Revamped on a Switch.
+
+Known issues
+------------
+- An occasional crash or freeze (the picture stops while the audio plays on). Restarting the game fixes it.
+- Stutters in the busiest plays.
+- In the Ryujinx emulator, Revamped stops at the first loading screen; play it on a Switch.
+To report a bug: INSTALL.txt, "Reporting a problem".
 
 Credits
 -------

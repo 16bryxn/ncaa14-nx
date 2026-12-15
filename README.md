@@ -2,10 +2,9 @@
 
 <p align=center>NCAA Football 14 (Xbox 360) on the Nintendo Switch: a static recompilation with a Direct3D-level renderer on deko3d.</p>
 
-> [!WARNING]
-> **Experimental and unfinished.** The game plays on a real Switch for hours at a time, stock or with College Football
-> Revamped, but now and then it crashes or shows a random bug, and it sometimes freezes with the audio still playing.
-> Restarting the game fixes it. See "Known issues" below and [docs/CONTINUING.md](docs/CONTINUING.md).
+> [!NOTE]
+> **Experimental.** The game plays on a real Switch for hours at a time, stock or with College Football Revamped.
+> See "Known issues" below.
 
 The game's PowerPC code is translated ahead of time to native ARM code (ReXGlue); the Xbox 360's system calls are
 answered by the SDK, and its Direct3D calls by Renut, a renderer on deko3d. It is not an emulator. It was cut from
@@ -26,18 +25,18 @@ generated from a game.
 
 ## Known issues
 
-- Occasional crashes and random bugs; a restart fixes them.
-- Freezes where the picture stops and the audio goes on. Not investigated yet (no log of one).
-- Single-frame stutters in busy moments (the main thread waiting on GPU fences behind readbacks, findings 36-39).
-- Three game call sites go through objects that were already destroyed; the port skips those calls
-  (`ncaa14_bad_call_skip_lrs`), which hides a cause not yet found.
-- In the Ryujinx emulator, Revamped stops as the first loading screen closes (a timing difference: the same files
-  run on the console).
+- An occasional crash or freeze (the picture stops while the audio plays on). Restarting the game fixes it.
+- Stutters in the busiest plays.
+- In the Ryujinx emulator, Revamped stops at the first loading screen; play it on a Switch.
+
+To report a bug, turn the logs on and open an issue with them ([INSTALL.txt](docs/release/INSTALL.txt), "Reporting a
+problem").
 
 ## Installing
 
-[docs/release/INSTALL.txt](docs/release/INSTALL.txt): the SD card layout, making the shaders from your own game on a
-PC, the forwarder, Revamped. No release has been published yet.
+Download the latest release from [Releases](https://github.com/16bryxn/ncaa14-nx/releases).
+[docs/release/INSTALL.txt](docs/release/INSTALL.txt) has every step: the SD card layout, making the shaders from your
+own game on a PC, the forwarder, Revamped.
 
 ## Building and continuing it
 
@@ -54,7 +53,7 @@ running record and [docs/findings.md](docs/findings.md) the 39 findings (each bu
 | [docs/ncaa14-notes.md](docs/ncaa14-notes.md) | **This port:** the running record of every build, run and decision |
 | [docs/findings.md](docs/findings.md) | **This port:** the 39 findings |
 | [docs/revamped-plan.md](docs/revamped-plan.md) | **This port:** College Football Revamped |
-| [docs/release/](docs/release/) | **This port:** the release README and INSTALL drafts |
+| [docs/release/](docs/release/) | **This port:** the release README and INSTALL |
 | [docs/README.md](docs/README.md) | The index: where to start for each task, and what each page is |
 | [docs/building.md](docs/building.md) | Building, code generation, the shaders, the Switch builds, PGO, the installer, tests |
 | [docs/porting-a-360-game-prompt.md](docs/porting-a-360-game-prompt.md) | Starting a new port from the base: the order of work and the rules |
