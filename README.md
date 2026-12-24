@@ -104,3 +104,5 @@ get a console banned — your call.
 
 Source code is provided under the GPL-3.0 License (see [LICENSE](LICENSE)), like the ports it builds on. The SDK keeps its
 BSD-3-Clause license (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+Made with help from Claude (Anthropic).
